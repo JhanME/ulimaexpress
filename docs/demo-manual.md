@@ -50,6 +50,9 @@ flutter run -d <id-del-celular> --dart-define=API_BASE_URL=http://10.184.206.72:
 
 ### Opción A: panel web (recomendada para presentar)
 
+El gateway lo sirve en `http://<host>:3001/cocina/` (en el servidor: `http://<IP-ESTATICA>:3001/cocina/`).
+En local también puede levantarse aparte:
+
 ```powershell
 npm run demo:encargado-web      # deja esta terminal abierta
 # abrir http://localhost:4000 en el navegador de la PC -> "Entrar" (credenciales precargadas)

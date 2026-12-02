@@ -27,6 +27,7 @@ cp .env.example .env
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 docker compose ps                              # todo Up; postgres y rabbitmq healthy
 curl http://localhost:3001/health              # {"status":"ok",...}
+curl -I http://localhost:3001/cocina/          # 200: panel del encargado
 ```
 
 `docker-compose.prod.yml` publica solo el puerto 3001, exige los secretos (si falta uno, Compose no
@@ -47,7 +48,7 @@ docker compose restart api-gateway             # nginx vuelve a resolver los con
 | Cliente | Configuración |
 |---|---|
 | App Flutter (celular / emulador) | `--dart-define=API_BASE_URL=http://<IP-ESTATICA>:3001` |
-| Panel del encargado (en la PC) | `$env:GATEWAY_URL='http://<IP-ESTATICA>:3001'; npm run demo:encargado-web` |
+| Panel del encargado | Navegador: `http://<IP-ESTATICA>:3001/cocina/` (lo sirve el propio gateway) |
 | PowerShell del encargado | `.\scripts\demo\encargado.ps1 -Accion listar -Base http://<IP-ESTATICA>:3001/api/v1` |
 | `demo:prepare-offer` (en la PC) | `$env:GATEWAY_URL='http://<IP-ESTATICA>:3001'; npm run demo:prepare-offer` |
 
