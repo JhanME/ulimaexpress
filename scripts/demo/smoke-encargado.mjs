@@ -21,9 +21,9 @@ function ps(...args) {
 }
 
 const [buyer, c1, c2] = await Promise.all([
-  login('comprador@aloe.ulima.edu.pe', PASS),
-  login('repartidor@aloe.ulima.edu.pe', PASS),
-  login('repartidor2@aloe.ulima.edu.pe', PASS),
+  login('carlos@aloe.ulima.edu.pe', PASS),
+  login('alex@aloe.ulima.edu.pe', PASS),
+  login('lucia@aloe.ulima.edu.pe', PASS),
 ]);
 const B = { token: buyer.accessToken };
 
@@ -33,11 +33,11 @@ check('catálogo de caf-central', cat.status === 200 && cat.body.categories.leng
 await http('DELETE', '/cart', B);
 check(
   'carrito',
-  (await http('POST', '/cart/items', { ...B, body: { productId: 'prd-cafe-americano', quantity: 1, notes: '[DEMO DEV] smoke' } })).status === 200,
+  (await http('POST', '/cart/items', { ...B, body: { productId: 'prd-cafe-americano', quantity: 1, notes: '[DEV] smoke' } })).status === 200,
 );
 const co = await http('POST', '/orders/checkout', {
   ...B,
-  body: { deliveryMode: 'DELIVERY', dropoffPointId: 'pt-biblioteca', dropoffReference: '[DEMO DEV] smoke' },
+  body: { deliveryMode: 'DELIVERY', dropoffPointId: 'pt-biblioteca', dropoffReference: '[DEV] smoke' },
 });
 check('checkout -> PENDIENTE_PAGO', co.status === 201 && co.body.status === 'PENDIENTE_PAGO');
 const orderId = co.body.id;

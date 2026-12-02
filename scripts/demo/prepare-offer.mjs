@@ -17,7 +17,7 @@ import { http, login, sleep } from './lib.mjs';
 
 const PASS = 'Demo1234!';
 const DEV_STATIC_OTP = '482913'; // solo para entregas sembradas sin pedido real
-const TAG = '[DEMO DEV]';
+const TAG = '[DEV]';
 const ONLY_COURIERS = process.argv.includes('--solo-repartidores');
 
 function must(res, label) {
@@ -28,19 +28,19 @@ function must(res, label) {
 }
 const log = (msg) => console.log(`  ${msg}`);
 
-console.log(`\n${TAG} Preparando oferta para la demo manual (datos de desarrollo)\n`);
+console.log(`\n${TAG} Preparando oferta (datos de desarrollo)\n`);
 
 const [buyer, staff, c1, c2] = await Promise.all([
-  login('comprador@aloe.ulima.edu.pe', PASS),
+  login('carlos@aloe.ulima.edu.pe', PASS),
   login('encargado@ulima.edu.pe', PASS),
-  login('repartidor@aloe.ulima.edu.pe', PASS),
-  login('repartidor2@aloe.ulima.edu.pe', PASS),
+  login('alex@aloe.ulima.edu.pe', PASS),
+  login('lucia@aloe.ulima.edu.pe', PASS),
 ]);
 const B = { token: buyer.accessToken };
 const S = { token: staff.accessToken };
 const couriers = [
-  { name: 'repartidor@aloe.ulima.edu.pe', token: c1.accessToken },
-  { name: 'repartidor2@aloe.ulima.edu.pe', token: c2.accessToken },
+  { name: 'alex@aloe.ulima.edu.pe', token: c1.accessToken },
+  { name: 'lucia@aloe.ulima.edu.pe', token: c2.accessToken },
 ];
 
 // 1-2. Liberar y dejar DISPONIBLE
@@ -57,7 +57,7 @@ for (const c of couriers) {
       must(
         await http('POST', `/deliveries/${id}/abandonment`, {
           ...T,
-          body: { reason: 'OTHER', notes: `${TAG} liberar repartidor para la demo` },
+          body: { reason: 'OTHER', notes: `${TAG} liberar repartidor` },
         }),
         'abandono',
       );
@@ -156,5 +156,5 @@ ${TAG} Oferta lista (NO aceptada)
   pago        S/ ${offer.compensation.amount.toFixed(2)}
   vence       ${offer.expiresAt}
   OTP         ${otp}   (lo ve el comprador en su pedido)
-  visible para repartidor y repartidor2: ${seenBy2 ? 'sí' : 'NO'}
+  visible para Alex y Lucia: ${seenBy2 ? 'sí' : 'NO'}
 `);

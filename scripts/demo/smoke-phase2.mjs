@@ -11,7 +11,7 @@ const gw = await http('GET', '/health', { base: GATEWAY });
 check('GET /health (gateway) 200', gw.status === 200, gw.body?.status);
 
 section('Cuenta única y roles como arreglo');
-const courier = await login('repartidor@aloe.ulima.edu.pe', PASS);
+const courier = await login('alex@aloe.ulima.edu.pe', PASS);
 check('login repartidor 200; roles es arreglo', Array.isArray(courier.user.roles), courier.user.roles);
 check('roles contiene STUDENT y COURIER (una sola cuenta)', ['STUDENT', 'COURIER'].every((r) => courier.user.roles.includes(r)));
 check('courierEnabled = true', courier.user.courierEnabled === true);

@@ -1,14 +1,14 @@
 # Demo manual — comprador → cafetería → repartidor
 
 > **Solo desarrollo.** Usuarios, contraseñas, pasarela de pago falsa y OTP `482913` existen
-> únicamente en el entorno local. Los datos que crean los scripts llevan la marca `[DEMO DEV]`.
+> únicamente en el entorno local. Los datos que crean los scripts llevan la marca `[DEV]`.
 
 | Rol | Dispositivo | Cliente | Cuenta |
 |---|---|---|---|
-| Comprador | Celular físico (misma red Wi-Fi que la PC) | App Flutter | `comprador@aloe.ulima.edu.pe` / `Demo1234!` |
-| Encargado de `caf-central` | PC | PowerShell (`scripts/demo/encargado.ps1`) | `encargado@ulima.edu.pe` / `Demo1234!` |
-| Repartidor | Emulador Android en la PC | App Flutter | `repartidor@aloe.ulima.edu.pe` / `Demo1234!` |
-| Repartidor 2 (opcional, para el 409) | — | API | `repartidor2@aloe.ulima.edu.pe` / `Demo1234!` |
+| Comprador | Celular físico (misma red Wi-Fi que la PC) | App Flutter | `carlos@aloe.ulima.edu.pe` / `Demo1234!` |
+| Encargado de `caf-central` | PC | Panel web `npm run demo:encargado-web` (o `scripts/demo/encargado.ps1`) | `encargado@ulima.edu.pe` / `Demo1234!` |
+| Repartidor | Emulador Android en la PC | App Flutter | `alex@aloe.ulima.edu.pe` / `Demo1234!` |
+| Repartidor 2 (opcional, para el 409) | — | API | `lucia@aloe.ulima.edu.pe` / `Demo1234!` |
 
 El gateway local sirve **HTTP** en el puerto 3001 (no HTTPS). La app debe ejecutarse con
 `API_BASE_URL` en `http://...`; con `https://` cada petición termina en "la solicitud tardó demasiado".
@@ -38,15 +38,29 @@ IP de la PC en la red Wi-Fi (usada por el celular): `ipconfig` → adaptador Wi-
 flutter run -d <id-del-celular> --dart-define=API_BASE_URL=http://10.184.206.72:3001
 ```
 
-1. Antes de abrir la app, en el navegador del celular abrir `http://10.184.206.72:3001/health/live`.
-   Debe responder `{"status":"live",...}`. Si no carga, el firewall de Windows bloquea el puerto 3001.
+1. Antes de abrir la app, en el navegador del celular abrir `http://10.184.206.72:3001/health`.
+   Debe responder `{"status":"ok",...}`. Si no carga, el firewall de Windows bloquea el puerto 3001.
 2. Iniciar sesión como **comprador** (si había una sesión previa, cerrar sesión y volver a entrar).
 3. Cafetería Central → agregar **Café americano** (u otro producto) al carrito.
 4. Checkout con **DELIVERY** y punto **Pabellón V**.
 5. Pagar (cualquier token aprueba; `tok_declined` muestra el rechazo `402`).
 6. El pedido queda **PAGADO** y la app muestra el **código de entrega (OTP)**. Dejar esa pantalla abierta.
 
-## 2. PC (encargado, PowerShell)
+## 2. PC (encargado)
+
+### Opción A: panel web (recomendada para presentar)
+
+```powershell
+npm run demo:encargado-web      # deja esta terminal abierta
+# abrir http://localhost:4000 en el navegador de la PC -> "Entrar" (credenciales precargadas)
+```
+
+Tablero de tres columnas que se actualiza cada 3 s: **Nuevos (pagados)** → **En preparación** →
+**Listos**. Cuando llega un pedido pagado aparece resaltado con un aviso; los botones
+"Empezar a preparar" y "Listo para reparto" (o "Listo para recojo") llaman a la misma API que el
+script. Solo escucha en `localhost` y reenvía `/api/*` al gateway (sin CORS ni acceso a PostgreSQL).
+
+### Opción B: PowerShell
 
 ```powershell
 .\scripts\demo\encargado.ps1 -Accion listar      # aparece el pedido PAGADO
@@ -92,7 +106,7 @@ Mientras la oferta está PENDING, se puede mostrar que un segundo repartidor pie
 npm run demo:adr        # carrera concurrente reproducible con evidencia en docs/evidencia/
 ```
 
-O, tras aceptar en el emulador, intentar aceptar la misma oferta como `repartidor2`: `409 OFFER_ALREADY_ASSIGNED`.
+O, tras aceptar en el emulador, intentar aceptar la misma oferta como Lucía (`lucia@aloe.ulima.edu.pe`): `409 OFFER_ALREADY_ASSIGNED`.
 
 ## Plan B: oferta lista sin usar el celular
 
@@ -100,7 +114,7 @@ O, tras aceptar en el emulador, intentar aceptar la misma oferta como `repartido
 npm run demo:prepare-offer
 ```
 
-Libera a los repartidores, crea un pedido real `[DEMO DEV]` (comprador + encargado por API) e imprime
+Libera a los repartidores, crea un pedido real `[DEV]` (comprador + encargado por API) e imprime
 `offerId`, `deliveryId`, `orderId` y el OTP. **No** acepta la oferta.
 
 ## Verificación automática de esta guía

@@ -19,7 +19,7 @@ function must(res, label) {
 }
 
 const [buyer, staff] = await Promise.all([
-  login('comprador@aloe.ulima.edu.pe', PASS),
+  login('carlos@aloe.ulima.edu.pe', PASS),
   login('encargado@ulima.edu.pe', PASS),
 ]);
 const B = { token: buyer.accessToken };
@@ -37,7 +37,7 @@ for (let i = 0; i < COUNT; i++) {
   const order = must(
     await http('POST', '/orders/checkout', {
       ...B,
-      body: { deliveryMode: 'DELIVERY', dropoffPointId: point, dropoffReference: `Referencia demo ${i + 1}` },
+      body: { deliveryMode: 'DELIVERY', dropoffPointId: point, dropoffReference: `Referencia ${i + 1}` },
     }),
     'checkout',
   );
@@ -50,7 +50,7 @@ for (let i = 0; i < COUNT; i++) {
 }
 
 // Espera a que delivery-service consuma los eventos y cree las ofertas
-const courier = await login('repartidor2@aloe.ulima.edu.pe', PASS);
+const courier = await login('lucia@aloe.ulima.edu.pe', PASS);
 let offers = [];
 for (let t = 0; t < 30; t++) {
   const res = await http('GET', '/delivery-offers?status=PENDING', { token: courier.accessToken });

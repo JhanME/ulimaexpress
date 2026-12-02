@@ -63,8 +63,8 @@ await rabbit('POST', `/bindings/%2F/e/ulexpress.events/q/${QUEUE}`, { routing_ke
 await rabbit('DELETE', `/queues/%2F/${QUEUE}/contents`);
 
 const [c1, c2] = await Promise.all([
-  login('repartidor@aloe.ulima.edu.pe', 'Demo1234!'),
-  login('repartidor2@aloe.ulima.edu.pe', 'Demo1234!'),
+  login('alex@aloe.ulima.edu.pe', 'Demo1234!'),
+  login('lucia@aloe.ulima.edu.pe', 'Demo1234!'),
 ]);
 check('repartidor 1 habilitado (courierEnabled)', c1.user.courierEnabled === true, c1.user.id);
 check('repartidor 2 habilitado (courierEnabled)', c2.user.courierEnabled === true, c2.user.id);

@@ -117,7 +117,7 @@ describe('user-service PostgreSQL integration', () => {
   });
 
   it('logout revoca la sesión (jti): el mismo token recibe 401', async () => {
-    const { accessToken } = (await login('comprador@aloe.ulima.edu.pe', 'Demo1234!')).body;
+    const { accessToken } = (await login('carlos@aloe.ulima.edu.pe', 'Demo1234!')).body;
     await request(app).post('/api/v1/auth/logout').set(bearer(accessToken)).expect(204);
     const after = await request(app).get('/api/v1/users/me').set(bearer(accessToken));
     expect(after.status).toBe(401);
@@ -176,7 +176,7 @@ describe('user-service PostgreSQL integration', () => {
   });
 
   it('quitar COURIER revoca las sesiones activas (el token con el rol deja de servir)', async () => {
-    const courier = (await login('repartidor@aloe.ulima.edu.pe', 'Demo1234!')).body;
+    const courier = (await login('alex@aloe.ulima.edu.pe', 'Demo1234!')).body;
     expect(courier.user.roles).toContain('COURIER');
     const admin = (await login('admin@ulima.edu.pe', 'Admin1234!')).body.accessToken as string;
 
@@ -193,7 +193,7 @@ describe('user-service PostgreSQL integration', () => {
       .where({ action: 'COURIER_ROLE_UPDATED', target_user_id: courier.user.id })
       .first();
     expect(JSON.parse(JSON.stringify(log.metadata)).revokedSessions).toBeGreaterThanOrEqual(1);
-    const fresh = await login('repartidor@aloe.ulima.edu.pe', 'Demo1234!');
+    const fresh = await login('alex@aloe.ulima.edu.pe', 'Demo1234!');
     expect(fresh.body.user.roles).not.toContain('COURIER');
   });
 
@@ -202,14 +202,14 @@ describe('user-service PostgreSQL integration', () => {
     const res = await request(app).get('/internal/v1/users/usr-staff-001').set(bearer(svc));
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ id: 'usr-staff-001', roles: ['CAFETERIA_STAFF'], status: 'ACTIVO' });
-    const user = (await login('comprador@aloe.ulima.edu.pe', 'Demo1234!')).body.accessToken;
+    const user = (await login('carlos@aloe.ulima.edu.pe', 'Demo1234!')).body.accessToken;
     expect(
       (await request(app).get('/internal/v1/users/usr-staff-001').set(bearer(user))).status,
     ).toBe(403);
   });
 
   it('audit_logs es append-only', async () => {
-    await login('comprador@aloe.ulima.edu.pe', 'Demo1234!');
+    await login('carlos@aloe.ulima.edu.pe', 'Demo1234!');
     await expect(db('audit_logs').update({ action: 'X' })).rejects.toThrow(/append-only/);
     await expect(db('audit_logs').del()).rejects.toThrow(/append-only/);
   });

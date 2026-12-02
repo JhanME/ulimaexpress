@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cocina · UL Express</title>
+<style>
+  :root {
+    --bg: #f5f5f2; --panel: #fff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e3e3de;
+    --accent: #c2410c; --accent-ink: #fff; --ok: #15803d; --warn: #a16207; --err: #b91c1c;
+    --new: #fff7ed;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 18px; margin: 0; }
+  header .who { margin-left: auto; color: var(--muted); font-size: 14px; }
+  .live { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .dot.off { background: var(--err); }
+  button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); padding: 6px 12px; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; padding: 9px 14px; width: 100%; }
+  button:disabled { opacity: .55; cursor: progress; }
+  main { display: grid; grid-template-columns: repeat(3, minmax(260px, 1fr)); gap: 16px; padding: 20px 24px; align-items: start; }
+  .col { background: #ecece7; border-radius: 12px; padding: 12px; min-height: 200px; }
+  .col h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .04em; margin: 2px 4px 12px; display: flex; justify-content: space-between; color: var(--muted); }
+  .col h2 b { color: var(--ink); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+  .card.fresh { background: var(--new); border-color: #fdba74; animation: pop .6s ease; }
+  @keyframes pop { from { transform: scale(.97); } to { transform: none; } }
+  .row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .id { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  .total { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .meta { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
+  ul { margin: 0 0 10px; padding-left: 18px; }
+  li .note { color: var(--muted); font-size: 13px; }
+  .mode { font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 99px; background: #e0f2fe; color: #075985; }
+  .mode.pick { background: #ede9fe; color: #5b21b6; }
+  .waiting { font-size: 13px; color: var(--ok); font-weight: 600; }
+  .empty { color: var(--muted); text-align: center; padding: 24px 0; font-size: 14px; }
+  .hidden-note { color: var(--muted); font-size: 12px; text-align: center; margin-top: 4px; }
+  #login { max-width: 360px; margin: 80px auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
+  #login h2 { margin-top: 0; }
+  #login label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
+  #login input { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+  #login .primary { margin-top: 18px; }
+  .error { color: var(--err); font-size: 14px; margin-top: 10px; min-height: 1em; }
+  #toast { position: fixed; right: 20px; bottom: 20px; background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 10px; opacity: 0; transition: opacity .25s; pointer-events: none; max-width: 420px; }
+  #toast.show { opacity: 1; }
+  #toast.err { background: var(--err); }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cocina · <span id="cafName">Cafetería</span></h1>
+  <span class="live" id="live" hidden><span class="dot" id="dot"></span><span id="liveText">en vivo</span></span>
+  <span class="who" id="who"></span>
+  <button id="logout" hidden>Salir</button>
+</header>
+
+<section id="login">
+  <h2>Encargado de cafetería</h2>
+  <form id="loginForm">
+    <label for="email">Correo</label>
+    <input id="email" type="email" value="encargado@ulima.edu.pe" autocomplete="username" required>
+    <label for="password">Contraseña</label>
+    <input id="password" type="password" value="Demo1234!" autocomplete="current-password" required>
+    <label for="caf">Cafetería</label>
+    <input id="caf" value="caf-central" required>
+    <button class="primary" type="submit">Entrar</button>
+    <div class="error" id="loginError"></div>
+  </form>
+</section>
+
+<main id="board" hidden>
+  <section class="col"><h2>Nuevos (pagados) <b id="n-new">0</b></h2><div id="c-new"></div></section>
+  <section class="col"><h2>En preparación <b id="n-prep">0</b></h2><div id="c-prep"></div></section>
+  <section class="col"><h2>Listos <b id="n-ready">0</b></h2><div id="c-ready"></div><div class="hidden-note" id="hiddenNote"></div></section>
+</main>
+<div id="toast"></div>
+
+<script>
+const API = '/api/v1';
+const POLL_MS = 3000;
+const READY_WINDOW_MS = 2 * 60 * 60 * 1000; // en "Listos" solo se muestran pedidos de las últimas 2 h
+const state = { token: sessionStorage.getItem('enc.token'), caf: sessionStorage.getItem('enc.caf'), name: sessionStorage.getItem('enc.name'), seen: null, timer: null, busy: new Set() };
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (m) => 'S/ ' + Number(m?.amount ?? 0).toFixed(2);
+const time = (iso) => new Date(iso).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' });
+
+function toast(msg, isErr = false) {
+  const t = $('toast'); t.textContent = msg; t.className = 'show' + (isErr ? ' err' : '');
+  clearTimeout(toast.h); toast.h = setTimeout(() => (t.className = ''), 3500);
+}
+
+async function api(method, path, body) {
+  const res = await fetch(API + path, {
+    method, headers: { 'content-type': 'application/json', ...(state.token ? { authorization: 'Bearer ' + state.token } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && state.token) { logout('La sesión expiró: vuelve a entrar.'); throw new Error('401'); }
+  if (!res.ok) throw new Error(data.message ? `${data.code}: ${data.message}` : `HTTP ${res.status}`);
+  return data;
+}
+
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('loginError').textContent = '';
+  try {
+    const r = await api('POST', '/auth/login', { email: $('email').value.trim(), password: $('password').value });
+    if (!r.user.roles.includes('CAFETERIA_STAFF') && !r.user.roles.includes('ADMIN')) throw new Error('La cuenta no tiene rol CAFETERIA_STAFF.');
+    state.token = r.accessToken; state.caf = $('caf').value.trim(); state.name = r.user.fullName ?? r.user.email;
+    sessionStorage.setItem('enc.token', state.token); sessionStorage.setItem('enc.caf', state.caf); sessionStorage.setItem('enc.name', state.name);
+    start();
+  } catch (err) { $('loginError').textContent = err.message; }
+});
+
+function logout(msg) {
+  clearInterval(state.timer); sessionStorage.clear();
+  Object.assign(state, { token: null, seen: null });
+  $('board').hidden = true; $('live').hidden = true; $('logout').hidden = true; $('who').textContent = '';
+  $('login').hidden = false; if (msg) $('loginError').textContent = msg;
+}
+$('logout').addEventListener('click', () => logout());
+
+async function start() {
+  $('login').hidden = true; $('board').hidden = false; $('live').hidden = false; $('logout').hidden = false;
+  $('who').textContent = state.name;
+  try {
+    const cafs = (await api('GET', '/cafeterias')).items;
+    $('cafName').textContent = cafs.find((c) => c.id === state.caf)?.name ?? state.caf;
+  } catch { $('cafName').textContent = state.caf; }
+  await refresh();
+  state.timer = setInterval(refresh, POLL_MS);
+}
+
+async function refresh() {
+  try {
+    const { items } = await api('GET', `/cafeterias/${encodeURIComponent(state.caf)}/orders`);
+    $('dot').className = 'dot'; $('liveText').textContent = 'en vivo · ' + time(new Date().toISOString());
+    render(items);
+  } catch (err) {
+    if (err.message === '401') return;
+    $('dot').className = 'dot off'; $('liveText').textContent = 'sin conexión';
+    if (/403|NOT_CAFETERIA_MANAGER/.test(err.message)) { logout('Esta cuenta no administra la cafetería ' + state.caf + '.'); }
+  }
+}
+
+function render(items) {
+  const ids = new Set(items.map((o) => o.id));
+  const fresh = state.seen ? items.filter((o) => o.status === 'PAGADO' && !state.seen.has(o.id)) : [];
+  if (fresh.length) toast(fresh.length === 1 ? 'Nuevo pedido pagado' : `${fresh.length} pedidos nuevos`);
+  const freshIds = new Set(fresh.map((o) => o.id));
+  state.seen = ids;
+
+  const by = (s) => items.filter((o) => s.includes(o.status)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const allReady = by(['LISTO_PARA_REPARTO', 'LISTO_PARA_RECOJO']).reverse();
+  const ready = allReady.filter((o) => Date.now() - new Date(o.updatedAt).getTime() < READY_WINDOW_MS);
+  fill('new', by(['PAGADO']), freshIds);
+  fill('prep', by(['EN_PREPARACION']), freshIds);
+  fill('ready', ready, freshIds);
+  const hidden = allReady.length - ready.length;
+  $('hiddenNote').textContent = hidden ? `${hidden} pedido(s) listos de hace más de 2 h ocultos` : '';
+}
+
+function fill(key, list, freshIds) {
+  $('n-' + key).textContent = list.length;
+  $('c-' + key).innerHTML = list.length ? list.map((o) => card(o, freshIds.has(o.id))).join('') : '<div class="empty">Sin pedidos</div>';
+}
+
+function card(o, fresh) {
+  const pick = o.deliveryMode === 'PICK-UP';
+  const dest = pick ? 'Recojo en cafetería' : (o.dropoff?.label ?? 'Delivery') + (o.dropoff?.reference ? ' · ' + o.dropoff.reference : '');
+  let action = '';
+  if (o.status === 'PAGADO') action = btn(o.id, 'EN_PREPARACION', 'Empezar a preparar');
+  else if (o.status === 'EN_PREPARACION') action = btn(o.id, pick ? 'LISTO_PARA_RECOJO' : 'LISTO_PARA_REPARTO', pick ? 'Listo para recojo' : 'Listo para reparto');
+  else action = `<div class="waiting">${pick ? 'Esperando al cliente' : 'Ofertado a repartidores'}</div>`;
+  return `<article class="card${fresh ? ' fresh' : ''}">
+    <div class="row"><span class="id" title="${esc(o.id)}">#${esc(o.id.slice(4, 12))}</span><span class="total">${money(o.breakdown?.total)}</span></div>
+    <div class="meta"><span class="mode${pick ? ' pick' : ''}">${pick ? 'RECOJO' : 'DELIVERY'}</span> ${esc(dest)} · ${time(o.paidAt ?? o.createdAt)}</div>
+    <ul>${(o.items ?? []).map((i) => `<li>${i.quantity} × ${esc(i.name)}${i.notes ? ` <span class="note">(${esc(i.notes)})</span>` : ''}</li>`).join('')}</ul>
+    ${action}
+  </article>`;
+}
+
+function btn(id, status, label) {
+  const busy = state.busy.has(id);
+  return `<button class="primary" data-id="${esc(id)}" data-status="${status}" ${busy ? 'disabled' : ''}>${busy ? 'Guardando…' : label}</button>`;
+}
+
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-status]');
+  if (!b) return;
+  const { id, status } = b.dataset;
+  state.busy.add(id); b.disabled = true; b.textContent = 'Guardando…';
+  try {
+    await api('PATCH', `/orders/${encodeURIComponent(id)}/kitchen-status`, { status });
+    toast(status === 'LISTO_PARA_REPARTO' ? 'Listo: la oferta ya llega a los repartidores' : 'Pedido actualizado');
+  } catch (err) { toast(err.message, true); }
+  state.busy.delete(id);
+  refresh();
+});
+
+if (state.token) start();
+</script>
+</body>
+</html>

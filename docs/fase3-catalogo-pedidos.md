@@ -80,8 +80,8 @@ Guía de la demo manual (celular / PC / emulador): [`docs/demo-manual.md`](demo-
 Las pruebas de integración usan la base **`ulexpress_test`** (`npm run db:test:init`, se ejecuta
 automáticamente antes de `test:integration`); nunca reinician la base de la demo (`ulexpress`).
 
-Usuarios de desarrollo (contraseña `Demo1234!`): `comprador@aloe.ulima.edu.pe` (STUDENT),
-`encargado@ulima.edu.pe` (CAFETERIA_STAFF de `caf-central`), `repartidor@aloe…` / `repartidor2@aloe…` (COURIER).
+Usuarios de desarrollo (contraseña `Demo1234!`): `carlos@aloe.ulima.edu.pe` (STUDENT),
+`encargado@ulima.edu.pe` (CAFETERIA_STAFF de `caf-central`), `alex@aloe…` / `lucia@aloe…` (COURIER).
 Tokens de pago de prueba: cualquiera aprueba; `tok_declined` rechaza.
 
 ## Pendientes / límites conocidos

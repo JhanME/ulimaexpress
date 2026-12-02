@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  [SOLO DESARROLLO] Consola del encargado de cafeteria para la demo manual (via API Gateway).
+  [SOLO DESARROLLO] Consola del encargado de cafeteria (via API Gateway).
 
 .DESCRIPTION
   Usa solo la API publica (/api/v1). No toca PostgreSQL.
@@ -79,7 +79,7 @@ function Set-Estado([string]$Token, [string]$Id, [string]$Estado) {
 }
 
 $token = Get-Token
-Write-Host "[DEMO DEV] Encargado $Email autenticado ($Cafeteria)"
+Write-Host "[DEV] Encargado $Email autenticado ($Cafeteria)"
 
 switch ($Accion) {
   'login' { Write-Host '  Credenciales validas.' }

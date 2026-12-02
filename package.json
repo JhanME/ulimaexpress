@@ -26,7 +26,8 @@
     "db:test:init": "docker exec -i ulexpress-postgres psql -v ON_ERROR_STOP=1 -U postgres -d ulexpress -f - < infra/docker/postgres/02-init-test-db.sql",
     "pretest:integration": "npm run db:test:init",
     "demo:prepare-offer": "node scripts/demo/prepare-offer.mjs",
-    "demo:smoke-encargado": "node scripts/demo/smoke-encargado.mjs"
+    "demo:smoke-encargado": "node scripts/demo/smoke-encargado.mjs",
+    "demo:encargado-web": "node scripts/demo/encargado-web/server.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.22.0",

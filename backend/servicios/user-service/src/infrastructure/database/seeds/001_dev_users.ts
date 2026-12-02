@@ -10,7 +10,7 @@ export async function seed(knex: Knex): Promise<void> {
     {
       id: 'usr-courier-001',
       full_name: 'Alex Mocaico',
-      email: 'repartidor@aloe.ulima.edu.pe',
+      email: 'alex@aloe.ulima.edu.pe',
       password_hash: demoPasswordHash,
       roles: JSON.stringify(['STUDENT', 'COURIER']),
       status: 'ACTIVO',
@@ -18,7 +18,7 @@ export async function seed(knex: Knex): Promise<void> {
     {
       id: 'usr-courier-002',
       full_name: 'Lucia Torres',
-      email: 'repartidor2@aloe.ulima.edu.pe',
+      email: 'lucia@aloe.ulima.edu.pe',
       password_hash: demoPasswordHash,
       roles: JSON.stringify(['STUDENT', 'COURIER']),
       status: 'ACTIVO',
@@ -26,7 +26,7 @@ export async function seed(knex: Knex): Promise<void> {
     {
       id: 'usr-buyer-001',
       full_name: 'Carlos Ramirez',
-      email: 'comprador@aloe.ulima.edu.pe',
+      email: 'carlos@aloe.ulima.edu.pe',
       password_hash: demoPasswordHash,
       roles: JSON.stringify(['STUDENT']),
       status: 'ACTIVO',
@@ -59,7 +59,9 @@ export async function seed(knex: Knex): Promise<void> {
     },
   ];
 
+  // [SOLO DESARROLLO] merge(['email']): si la cuenta de demo ya existe, solo se alinea su correo con
+  // este seed (contraseña, roles y estado no se tocan).
   for (const user of users) {
-    await knex('users').insert(user).onConflict('id').ignore();
+    await knex('users').insert(user).onConflict('id').merge(['email']);
   }
 }

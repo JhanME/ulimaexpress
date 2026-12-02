@@ -22,10 +22,10 @@ async function waitFor(label, fn, timeoutMs = 15000) {
 }
 
 const [buyer, staff, c1, c2] = await Promise.all([
-  login('comprador@aloe.ulima.edu.pe', PASS),
+  login('carlos@aloe.ulima.edu.pe', PASS),
   login('encargado@ulima.edu.pe', PASS),
-  login('repartidor@aloe.ulima.edu.pe', PASS),
-  login('repartidor2@aloe.ulima.edu.pe', PASS),
+  login('alex@aloe.ulima.edu.pe', PASS),
+  login('lucia@aloe.ulima.edu.pe', PASS),
 ]);
 const B = { token: buyer.accessToken };
 const S = { token: staff.accessToken };

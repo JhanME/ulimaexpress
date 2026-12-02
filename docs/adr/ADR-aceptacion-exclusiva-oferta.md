@@ -61,7 +61,7 @@ La misma carrera 200/409 se reproduce sobre un **pedido real** en `npm run demo:
 
 ```bash
 TOKEN=$(curl -s localhost:3001/api/v1/auth/login -H 'Content-Type: application/json' \
-  -d '{"email":"repartidor@aloe.ulima.edu.pe","password":"Demo1234!"}' | node -pe 'JSON.parse(require("fs").readFileSync(0)).accessToken')
+  -d '{"email":"alex@aloe.ulima.edu.pe","password":"Demo1234!"}' | node -pe 'JSON.parse(require("fs").readFileSync(0)).accessToken')
 curl -i -X POST localhost:3001/api/v1/delivery-offers/<offerId>/accept \
   -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: demo-accept-0001'
 ```
