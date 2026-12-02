@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ulexpress.ulima.edu.pe/schemas/events/delivery-delivered.v1.json",
+  "title": "delivery.delivered v1",
+  "type": "object",
+  "required": ["eventId", "eventType", "eventVersion", "occurredAt", "correlationId", "producer", "data"],
+  "properties": {
+    "eventId": { "type": "string", "format": "uuid" },
+    "eventType": { "const": "delivery.delivered" },
+    "eventVersion": { "const": 1 },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "correlationId": { "type": "string" },
+    "producer": { "const": "delivery-service" },
+    "data": {
+      "type": "object",
+      "required": ["deliveryId", "orderId", "courierId", "deliveredAt"],
+      "properties": {
+        "deliveryId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "courierId": { "type": "string" },
+        "deliveredAt": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

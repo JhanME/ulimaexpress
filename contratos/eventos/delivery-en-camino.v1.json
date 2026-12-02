@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ulexpress.ulima.edu.pe/schemas/events/delivery-en-camino.v1.json",
+  "title": "delivery.en_camino v1",
+  "description": "El repartidor inició el trayecto al punto de entrega (RF4.x).",
+  "type": "object",
+  "required": [
+    "eventId",
+    "eventType",
+    "eventVersion",
+    "occurredAt",
+    "correlationId",
+    "producer",
+    "data"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "eventType": {
+      "const": "delivery.en_camino"
+    },
+    "eventVersion": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "correlationId": {
+      "type": "string"
+    },
+    "producer": {
+      "const": "delivery-service"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "deliveryId",
+        "orderId",
+        "status",
+        "occurredAt"
+      ],
+      "properties": {
+        "deliveryId": {
+          "type": "string"
+        },
+        "orderId": {
+          "type": "string"
+        },
+        "status": {
+          "const": "EN_CAMINO"
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

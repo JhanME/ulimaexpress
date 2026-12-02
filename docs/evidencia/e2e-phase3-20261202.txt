@@ -1,0 +1,58 @@
+
+=== Catálogo (catalog-service) ===
+  [OK  ] GET /api/v1/cafeterias 200 -> ["caf-central:abierta","caf-norte:abierta"]
+  [OK  ] catálogo agrupado por categorías -> ["Bebidas","Sandwiches"]
+  [OK  ] detalle de producto con precio en céntimos -> {"amount":4.5,"amountCents":450,"currency":"PEN"}
+
+=== Carrito de una sola cafetería y cotización de servidor (order-service) ===
+  [OK  ] agregar 2 x Cafe americano
+  [OK  ] agregar 1 x Sandwich triple
+  [OK  ] producto de otra cafetería -> 409 CART_DIFFERENT_CAFETERIA
+  [OK  ] producto NO_DISPONIBLE -> 409 PRODUCT_UNAVAILABLE
+  [OK  ] puntos de entrega autorizados -> ["pt-biblioteca","pt-pabellon-n","pt-pabellon-v"]
+  cotización: subtotal 17.5 + delivery 3 + servicio 0.5 = 21 PEN (178 m)
+  [OK  ] total = subtotal + delivery + servicio (céntimos)
+
+=== Checkout idempotente (PENDIENTE_PAGO, 7 min) ===
+  [OK  ] checkout -> 201 PENDIENTE_PAGO -> ord-9a0e1335-bf78-40c3-a7ed-f215d920a946
+  [OK  ] reintento con la misma Idempotency-Key -> mismo pedido (200, replayed)
+  [OK  ] total congelado = cotización
+  [OK  ] encargado cambia el precio del catálogo -> {"amount":4.6,"amountCents":460,"currency":"PEN"}
+  [OK  ] el pedido conserva el precio congelado
+
+=== Pago (pasarela falsa determinista) y OTP real ===
+  [OK  ] pago -> PAGADO -> 2026-12-02T17:41:16.817Z
+  [OK  ] webhook repetido (mismo transactionId, firmado) -> 200 sin doble cobro
+  [OK  ] webhook con firma inválida -> 401 -> INVALID_WEBHOOK_SIGNATURE
+  [OK  ] comprador ve su OTP de 6 dígitos
+  [OK  ] el OTP real no es el código estático de desarrollo
+  [OK  ] encargado ve el pedido pero NO el OTP
+
+=== Cocina y solicitud de reparto (order.ready_for_delivery) ===
+  [OK  ] encargado ve el pedido entrante
+  [OK  ] EN_PREPARACION
+  [OK  ] LISTO_PARA_REPARTO
+  [OK  ] delivery-service creó la oferta desde el evento -> {"offerId":"offer-390da234-d6e0-44b2-933c-c7242e4de3a5","compensation":{"amount":3,"currency":"PEN"}}
+  [OK  ] compensación = tarifa de delivery del pedido
+
+=== Aceptación exclusiva sobre el pedido real ===
+  [OK  ] aceptaciones concurrentes -> {200, 409} -> [200,409]
+
+=== Entrega y confirmación con OTP validado por order-service ===
+  [OK  ] RECOGIDO
+  [OK  ] EN_CAMINO
+  [OK  ] OTP estático 482913 RECHAZADO para un pedido real -> 400 INVALID_OTP
+  [OK  ] OTP real -> 200 ENTREGADO
+  [OK  ] order-service consumió delivery.delivered -> COMPLETADO
+
+=== Verificación en PostgreSQL (esquema_pedidos) ===
+  historial: -->PENDIENTE_PAGO  PENDIENTE_PAGO->PAGADO  PAGADO->EN_PREPARACION  EN_PREPARACION->LISTO_PARA_REPARTO  LISTO_PARA_REPARTO->COMPLETADO
+  [OK  ] historial completo de estados
+  [OK  ] un solo pago APPROVED -> ["APPROVED|2100"]
+  [OK  ] OTP marcado como usado (1 intento fallido registrado) -> 1|t
+  [OK  ] eventos outbox publicados (created, paid, ready_for_delivery) -> ["order.created:PUBLISHED","order.paid:PUBLISHED","order.ready_for_delivery:PUBLISHED"]
+  [OK  ] el OTP nunca aparece en outbox
+
+  pedido ord-9a0e1335-bf78-40c3-a7ed-f215d920a946 / entrega delivery-2bcb6ee4-dcde-4cf7-a519-ecfd730a96e8
+
+Resultado: TODAS LAS VERIFICACIONES OK

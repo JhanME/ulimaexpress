@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ulexpress.ulima.edu.pe/schemas/events/catalog-cafeteria-created.v1.json",
+  "title": "catalog.cafeteria_created v1",
+  "description": "Cafetería registrada (RF2.1).",
+  "type": "object",
+  "required": [
+    "eventId",
+    "eventType",
+    "eventVersion",
+    "occurredAt",
+    "correlationId",
+    "producer",
+    "data"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "eventType": {
+      "const": "catalog.cafeteria_created"
+    },
+    "eventVersion": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "correlationId": {
+      "type": "string"
+    },
+    "producer": {
+      "const": "catalog-service"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "cafeteriaId",
+        "status"
+      ],
+      "properties": {
+        "cafeteriaId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "HABILITADA",
+            "DESHABILITADA"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

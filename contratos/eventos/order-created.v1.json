@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ulexpress.ulima.edu.pe/schemas/events/order-created.v1.json",
+  "title": "order.created v1",
+  "description": "Pedido creado en PENDIENTE_PAGO (RF3.4).",
+  "type": "object",
+  "required": [
+    "eventId",
+    "eventType",
+    "eventVersion",
+    "occurredAt",
+    "correlationId",
+    "producer",
+    "data"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "eventType": {
+      "const": "order.created"
+    },
+    "eventVersion": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "correlationId": {
+      "type": "string"
+    },
+    "producer": {
+      "const": "order-service"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "orderId",
+        "buyerId",
+        "cafeteriaId",
+        "deliveryMode",
+        "totalCents",
+        "expiresAt"
+      ],
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "buyerId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cafeteriaId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deliveryMode": {
+          "enum": [
+            "PICK-UP",
+            "DELIVERY"
+          ]
+        },
+        "totalCents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

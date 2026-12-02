@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ulexpress.ulima.edu.pe/schemas/events/catalog-product-price-changed.v1.json",
+  "title": "catalog.product_price_changed v1",
+  "description": "Cambio de precio (RF2.6). No altera pedidos ya confirmados (precio congelado).",
+  "type": "object",
+  "required": [
+    "eventId",
+    "eventType",
+    "eventVersion",
+    "occurredAt",
+    "correlationId",
+    "producer",
+    "data"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "eventType": {
+      "const": "catalog.product_price_changed"
+    },
+    "eventVersion": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "correlationId": {
+      "type": "string"
+    },
+    "producer": {
+      "const": "catalog-service"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "productId",
+        "cafeteriaId",
+        "oldPriceCents",
+        "newPriceCents",
+        "changedAt"
+      ],
+      "properties": {
+        "productId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cafeteriaId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "oldPriceCents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "newPriceCents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "changedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,451 @@
+openapi: 3.0.3
+info:
+  title: UL Express - Catalog API
+  version: 1.0.0
+  description: |
+    catalog-service (Fase 3): cafeterías, categorías, productos, precios y disponibilidad (RF2.1–RF2.11).
+    - Ruta canónica `/api/v1`; `/api` es alias temporal en el gateway.
+    - Precios SIEMPRE en céntimos enteros (`priceCents`); las respuestas usan el objeto `Money`.
+    - Autorización anti-BOLA: un CAFETERIA_STAFF solo gestiona la cafetería que tiene asignada
+      (`managerUserId`); si no, 403 `NOT_CAFETERIA_MANAGER`. ADMIN gestiona todas.
+    - Las rutas `/internal/v1/*` NO se exponen en el gateway (solo token de servicio, rol SERVICE).
+servers:
+  - url: http://localhost:3001/api/v1
+    description: API Gateway (canónico)
+security:
+  - bearerAuth: []
+tags:
+  - name: Cafeterias
+  - name: Categories
+  - name: Products
+  - name: Internal
+
+paths:
+  /cafeterias:
+    get:
+      tags: [Cafeterias]
+      summary: Listar cafeterías (RF2.3). Estudiantes solo ven HABILITADA.
+      parameters:
+        - { in: query, name: building, schema: { type: string } }
+        - { in: query, name: includeDisabled, schema: { type: string, enum: ['true', 'false'] }, description: Solo ADMIN/STAFF }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Cafeteria' } }
+                  total: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Cafeterias]
+      summary: Registrar cafetería (RF2.1, solo ADMIN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateCafeteriaRequest' }
+      responses:
+        '201': { description: Creada, content: { application/json: { schema: { $ref: '#/components/schemas/Cafeteria' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /cafeterias/{id}:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+    get:
+      tags: [Cafeterias]
+      summary: Detalle de cafetería con `isOpenNow` (zona America/Lima)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Cafeteria' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Cafeterias]
+      summary: Editar datos, horario o estado (RF2.2)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                name: { type: string, minLength: 2, maxLength: 150 }
+                location: { $ref: '#/components/schemas/Place' }
+                openingHours: { $ref: '#/components/schemas/OpeningHours' }
+                status: { type: string, enum: [HABILITADA, DESHABILITADA] }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Cafeteria' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /cafeterias/{id}/manager:
+    put:
+      tags: [Cafeterias]
+      summary: Asignar encargado (RF2.11, solo ADMIN). El usuario debe tener rol CAFETERIA_STAFF.
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [managerUserId]
+              properties:
+                managerUserId: { type: string }
+                reason: { type: string, maxLength: 300 }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Cafeteria' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /cafeterias/{id}/categories:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+    get:
+      tags: [Categories]
+      summary: Listar categorías de una cafetería
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Category' } }
+                  total: { type: integer }
+    post:
+      tags: [Categories]
+      summary: Crear categoría (RF2.4, ADMIN o encargado asignado)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 80 }
+                sortOrder: { type: integer, minimum: 0, maximum: 1000 }
+      responses:
+        '201': { description: Creada, content: { application/json: { schema: { $ref: '#/components/schemas/Category' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /categories/{categoryId}:
+    patch:
+      tags: [Categories]
+      summary: Editar / activar / desactivar categoría
+      parameters:
+        - { in: path, name: categoryId, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                name: { type: string }
+                sortOrder: { type: integer }
+                active: { type: boolean }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Category' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /cafeterias/{id}/products:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+    get:
+      tags: [Products]
+      summary: Catálogo agrupado por categorías activas (RF2.8)
+      parameters:
+        - { in: query, name: categoryId, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cafeteria, categories]
+                properties:
+                  cafeteria: { $ref: '#/components/schemas/Cafeteria' }
+                  categories:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/Category'
+                        - type: object
+                          properties:
+                            products: { type: array, items: { $ref: '#/components/schemas/Product' } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Products]
+      summary: Crear producto (RF2.5). La categoría debe pertenecer a la misma cafetería.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [categoryId, name, priceCents]
+              properties:
+                categoryId: { type: string }
+                name: { type: string, minLength: 2, maxLength: 150 }
+                description: { type: string, maxLength: 1000 }
+                imageUrl: { type: string, format: uri, nullable: true }
+                priceCents: { $ref: '#/components/schemas/PriceCents' }
+                availability: { type: string, enum: [DISPONIBLE, NO_DISPONIBLE] }
+      responses:
+        '201': { description: Creado, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /products/{productId}:
+    parameters:
+      - { in: path, name: productId, required: true, schema: { type: string } }
+    get:
+      tags: [Products]
+      summary: Detalle de producto (RF2.9)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Products]
+      summary: Editar nombre, descripción, categoría o imagen (no el precio)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                name: { type: string }
+                description: { type: string }
+                categoryId: { type: string }
+                imageUrl: { type: string, format: uri, nullable: true }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /products/{productId}/price:
+    patch:
+      tags: [Products]
+      summary: Cambiar precio (RF2.6). Transaccional con historial append-only, auditoría y evento catalog.product_price_changed. No afecta pedidos ya confirmados.
+      parameters:
+        - { in: path, name: productId, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [priceCents]
+              properties:
+                priceCents: { $ref: '#/components/schemas/PriceCents' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: PRICE_UNCHANGED, content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+
+  /products/{productId}/price-history:
+    get:
+      tags: [Products]
+      summary: Historial de precios (ADMIN o encargado)
+      parameters:
+        - { in: path, name: productId, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        oldPrice: { $ref: '#/components/schemas/Money' }
+                        newPrice: { $ref: '#/components/schemas/Money' }
+                        changedBy: { type: string }
+                        changedAt: { type: string, format: date-time }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /products/{productId}/availability:
+    patch:
+      tags: [Products]
+      summary: Marcar DISPONIBLE / NO_DISPONIBLE (RF2.7). Emite catalog.product_availability_changed.
+      parameters:
+        - { in: path, name: productId, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [availability]
+              properties:
+                availability: { type: string, enum: [DISPONIBLE, NO_DISPONIBLE] }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Product' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ---- Internas: NO expuestas por el gateway; token de servicio (rol SERVICE) ----
+  /internal/v1/products/validate-batch:
+    post:
+      tags: [Internal]
+      servers: [{ url: http://catalog-service:3004 }]
+      summary: Precio y vendibilidad actuales para order-service (carrito / checkout / pago)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [productIds]
+              properties:
+                productIds: { type: array, minItems: 1, maxItems: 50, items: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [products, missingProductIds, cafeterias]
+                properties:
+                  products:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, cafeteriaId, name, priceCents, availability, sellable]
+                      properties:
+                        id: { type: string }
+                        cafeteriaId: { type: string }
+                        name: { type: string }
+                        priceCents: { type: integer }
+                        availability: { type: string, enum: [DISPONIBLE, NO_DISPONIBLE] }
+                        sellable: { type: boolean }
+                  missingProductIds: { type: array, items: { type: string } }
+                  cafeterias: { type: array, items: { $ref: '#/components/schemas/InternalCafeteria' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /internal/v1/cafeterias/{id}:
+    get:
+      tags: [Internal]
+      servers: [{ url: http://catalog-service:3004 }]
+      summary: Datos operativos de una cafetería (ubicación, estado, horario, encargado)
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/InternalCafeteria' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  responses:
+    BadRequest: { description: VALIDATION_ERROR, content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+    Unauthorized: { description: No autenticado, content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+    Forbidden: { description: 'FORBIDDEN / NOT_CAFETERIA_MANAGER', content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+    NotFound: { description: No encontrado (o cafetería deshabilitada para estudiantes), content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+    Unavailable: { description: DEPENDENCY_UNAVAILABLE (user-service), content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+  schemas:
+    ApiError:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        traceId: { type: string }
+        details: {}
+    Money:
+      type: object
+      required: [amount, amountCents, currency]
+      properties:
+        amount: { type: number, example: 4.5 }
+        amountCents: { type: integer, example: 450 }
+        currency: { type: string, enum: [PEN] }
+    PriceCents: { type: integer, minimum: 1, maximum: 100000, description: Céntimos enteros (S/ 4.50 = 450) }
+    Place:
+      type: object
+      required: [label, building, latitude, longitude]
+      properties:
+        label: { type: string }
+        building: { type: string }
+        latitude: { type: number }
+        longitude: { type: number }
+    OpeningHours:
+      type: object
+      required: [opensAt, closesAt]
+      description: HH:mm en America/Lima. 00:00–00:00 = 24 h; admite rangos que cruzan medianoche.
+      properties:
+        opensAt: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+        closesAt: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+    CreateCafeteriaRequest:
+      type: object
+      required: [name, location, openingHours]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 150 }
+        location: { $ref: '#/components/schemas/Place' }
+        openingHours: { $ref: '#/components/schemas/OpeningHours' }
+        managerUserId: { type: string }
+    Cafeteria:
+      type: object
+      required: [id, name, location, openingHours, status, isOpenNow, managerUserId, updatedAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        location: { $ref: '#/components/schemas/Place' }
+        openingHours: { $ref: '#/components/schemas/OpeningHours' }
+        status: { type: string, enum: [HABILITADA, DESHABILITADA] }
+        isOpenNow: { type: boolean }
+        managerUserId: { type: string, nullable: true }
+        updatedAt: { type: string, format: date-time }
+    InternalCafeteria:
+      type: object
+      required: [id, name, status, isOpenNow, location, managerUserId]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        status: { type: string, enum: [HABILITADA, DESHABILITADA] }
+        isOpenNow: { type: boolean }
+        location: { $ref: '#/components/schemas/Place' }
+        managerUserId: { type: string, nullable: true }
+    Category:
+      type: object
+      required: [id, cafeteriaId, name, sortOrder, active]
+      properties:
+        id: { type: string }
+        cafeteriaId: { type: string }
+        name: { type: string }
+        sortOrder: { type: integer }
+        active: { type: boolean }
+    Product:
+      type: object
+      required: [id, cafeteriaId, categoryId, name, description, imageUrl, price, availability, updatedAt]
+      properties:
+        id: { type: string }
+        cafeteriaId: { type: string }
+        categoryId: { type: string }
+        name: { type: string }
+        description: { type: string }
+        imageUrl: { type: string, nullable: true }
+        price: { $ref: '#/components/schemas/Money' }
+        availability: { type: string, enum: [DISPONIBLE, NO_DISPONIBLE] }
+        updatedAt: { type: string, format: date-time }

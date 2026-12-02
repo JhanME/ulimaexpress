@@ -1,0 +1,464 @@
+openapi: 3.0.3
+info:
+  title: UL Express - Order API
+  version: 1.0.0
+  description: |
+    order-service (Fase 3): carrito de una sola cafetería, cálculo en servidor, checkout,
+    pago, estados del pedido y OTP de entrega real (RF3.1–RF3.11).
+    - Ruta canónica `/api/v1`; `/api` es alias temporal en el gateway.
+    - Dinero en céntimos enteros; respuestas con el objeto `Money`. El cliente NUNCA envía precios.
+    - Tarifas: servicio S/ 0.50; delivery S/ 3.00 hasta 300 m, +S/ 0.50 por cada 100 m extra
+      (o fracción), máximo S/ 7.00; PICK-UP sin delivery.
+    - Estados: PENDIENTE_PAGO → PAGADO | EXPIRADO (7 min) | CANCELADO;
+      PAGADO → EN_PREPARACION → LISTO_PARA_RECOJO (PICK-UP) | LISTO_PARA_REPARTO (DELIVERY) → COMPLETADO.
+    - Pasarela de pago: FALSA y determinista en esta fase (`tok_declined` rechaza). El proveedor real
+      sigue siendo una decisión abierta.
+    - OTP: 6 dígitos aleatorios por pedido, visible SOLO al comprador en `GET /orders/{id}`,
+      validado por delivery-service vía `/internal/v1`, uso único y bloqueo por intentos.
+servers:
+  - url: http://localhost:3001/api/v1
+    description: API Gateway (canónico)
+security:
+  - bearerAuth: []
+tags:
+  - name: Cart
+  - name: Orders
+  - name: Kitchen
+  - name: Payments
+  - name: Internal
+
+paths:
+  /delivery-points:
+    get:
+      tags: [Cart]
+      summary: Puntos de entrega autorizados del campus (RF3.2)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/DeliveryPoint' } }
+                  total: { type: integer }
+
+  /cart:
+    get:
+      tags: [Cart]
+      summary: Carrito con cotización calculada en servidor con precios actuales (RF3.3)
+      parameters:
+        - { in: query, name: deliveryMode, schema: { $ref: '#/components/schemas/DeliveryMode' } }
+        - { in: query, name: dropoffPointId, schema: { type: string } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Cart' } } } }
+        '503': { $ref: '#/components/responses/CatalogUnavailable' }
+    delete:
+      tags: [Cart]
+      summary: Vaciar carrito
+      responses:
+        '204': { description: Vaciado }
+
+  /cart/items:
+    post:
+      tags: [Cart]
+      summary: Agregar producto (RF3.1). Suma cantidades si ya existe.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [productId, quantity]
+              properties:
+                productId: { type: string }
+                quantity: { type: integer, minimum: 1, maximum: 20 }
+                notes: { type: string, maxLength: 200, nullable: true }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Cart' } } } }
+        '404': { description: PRODUCT_NOT_FOUND, content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+        '409': { description: 'CART_DIFFERENT_CAFETERIA | PRODUCT_UNAVAILABLE', content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+        '503': { $ref: '#/components/responses/CatalogUnavailable' }
+
+  /cart/items/{itemId}:
+    parameters:
+      - { in: path, name: itemId, required: true, schema: { type: string } }
+    patch:
+      tags: [Cart]
+      summary: Cambiar cantidad o notas
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                quantity: { type: integer, minimum: 1, maximum: 20 }
+                notes: { type: string, maxLength: 200, nullable: true }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Cart' } } } }
+        '404': { description: CART_ITEM_NOT_FOUND, content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+    delete:
+      tags: [Cart]
+      summary: Quitar producto
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Cart' } } } }
+
+  /orders/checkout:
+    post:
+      tags: [Orders]
+      summary: Confirmar pedido (RF3.4). Congela precios, crea PENDIENTE_PAGO con ventana de 7 min y vacía el carrito.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deliveryMode]
+              properties:
+                deliveryMode: { $ref: '#/components/schemas/DeliveryMode' }
+                dropoffPointId: { type: string, description: Obligatorio para DELIVERY }
+                dropoffReference: { type: string, maxLength: 120, example: Aula V-305 }
+      responses:
+        '201':
+          description: Pedido creado
+          headers: { Idempotent-Replayed: { schema: { type: string, enum: ['false'] } } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } }
+        '200':
+          description: Reintento con la misma Idempotency-Key; devuelve el mismo pedido
+          headers: { Idempotent-Replayed: { schema: { type: string, enum: ['true'] } } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: 'CART_EMPTY | CART_CHANGED | PRODUCT_UNAVAILABLE | CAFETERIA_CLOSED', content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+        '503': { $ref: '#/components/responses/CatalogUnavailable' }
+
+  /orders/{id}/payments:
+    post:
+      tags: [Payments]
+      summary: Pagar (RF3.5). Revalida catálogo y monto; un solo pago aprobado por pedido; genera el OTP.
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paymentToken]
+              properties:
+                paymentToken: { type: string, minLength: 3, maxLength: 200, description: 'Pasarela falsa: `tok_declined` rechaza' }
+      responses:
+        '200': { description: PAGADO (o ya pagado con el mismo transactionId), content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+        '402': { description: PAYMENT_DECLINED (el pedido sigue en PENDIENTE_PAGO), content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 'ORDER_EXPIRED | ORDER_NOT_PAYABLE | PRODUCT_UNAVAILABLE', content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+        '422': { description: PAYMENT_AMOUNT_MISMATCH, content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+
+  /orders/{id}/payment-webhook:
+    post:
+      tags: [Payments]
+      security: []
+      summary: Webhook de la pasarela. Sin JWT; firma HMAC-SHA256 hex del cuerpo crudo en `X-Signature`. Idempotente por transactionId.
+      description: |
+        Un transactionId ya aplicado devuelve 200 sin efectos. Un cobro APPROVED con otro transactionId
+        sobre un pedido ya pagado/cancelado/expirado se registra como REFUND_REQUIRED, emite
+        order.refund_requested y responde 409.
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+        - { in: header, name: X-Signature, required: true, schema: { type: string, pattern: '^[0-9a-f]{64}$' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId, transactionId, amountCents, status]
+              properties:
+                orderId: { type: string }
+                transactionId: { type: string, minLength: 6, maxLength: 128 }
+                amountCents: { type: integer, minimum: 1 }
+                status: { type: string, enum: [APPROVED, DECLINED] }
+      responses:
+        '200':
+          description: Aplicado o ya procesado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  orderId: { type: string }
+                  status: { $ref: '#/components/schemas/OrderStatus' }
+        '401': { description: INVALID_WEBHOOK_SIGNATURE, content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+        '409': { description: 'ORDER_EXPIRED | ORDER_NOT_PAYABLE (cobro marcado para reembolso)', content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+        '422': { description: PAYMENT_AMOUNT_MISMATCH, content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+
+  /orders/me/history:
+    get:
+      tags: [Orders]
+      summary: Historial paginado del comprador (RF3.10)
+      parameters:
+        - { in: query, name: status, schema: { $ref: '#/components/schemas/OrderStatus' } }
+        - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
+        - { in: query, name: pageSize, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total, page, pageSize]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Order' } }
+                  total: { type: integer }
+                  page: { type: integer }
+                  pageSize: { type: integer }
+
+  /orders/{id}:
+    get:
+      tags: [Orders]
+      summary: Detalle del pedido. `deliveryCode` solo se devuelve al comprador y mientras no se haya usado.
+      description: Visible para el comprador, el encargado de la cafetería y ADMIN; para cualquier otro, 404 (anti-BOLA).
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /orders/{id}/cancel:
+    post:
+      tags: [Orders]
+      summary: Cancelar (RF3.9). Si estaba pagado, crea un reembolso con estado propio (SOLICITADO).
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 5, maxLength: 300 }
+      responses:
+        '200':
+          description: CANCELADO
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  order: { $ref: '#/components/schemas/Order' }
+                  refund:
+                    type: object
+                    nullable: true
+                    properties:
+                      id: { type: string }
+                      amount: { $ref: '#/components/schemas/Money' }
+                      status: { type: string, enum: [SOLICITADO] }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: ORDER_NOT_CANCELLABLE, content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+
+  /orders/{id}/pickup-confirmation:
+    post:
+      tags: [Orders]
+      summary: El comprador confirma el recojo (PICK-UP) LISTO_PARA_RECOJO → COMPLETADO
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200': { description: COMPLETADO, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+        '409': { description: INVALID_ORDER_TRANSITION, content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+
+  /cafeterias/{cafeteriaId}/orders:
+    get:
+      tags: [Kitchen]
+      summary: Pedidos entrantes de la cafetería (RF3.7; ADMIN o encargado asignado)
+      parameters:
+        - { in: path, name: cafeteriaId, required: true, schema: { type: string } }
+        - { in: query, name: status, schema: { type: string }, description: 'Lista separada por comas. Por defecto PAGADO,EN_PREPARACION,LISTO_PARA_RECOJO,LISTO_PARA_REPARTO' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Order' } }
+                  total: { type: integer }
+        '403': { description: NOT_CAFETERIA_MANAGER, content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+
+  /orders/{id}/kitchen-status:
+    patch:
+      tags: [Kitchen]
+      summary: Avanzar el estado en cocina. LISTO_PARA_REPARTO emite order.ready_for_delivery.
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [EN_PREPARACION, LISTO_PARA_RECOJO, LISTO_PARA_REPARTO] }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+        '403': { description: NOT_CAFETERIA_MANAGER, content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+        '409': { description: INVALID_ORDER_TRANSITION (incluye modo de entrega incompatible), content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+
+  # ---- Interna: NO expuesta por el gateway; token de servicio (rol SERVICE) ----
+  /internal/v1/orders/{id}/delivery-code/verify:
+    post:
+      tags: [Internal]
+      servers: [{ url: http://order-service:3005 }]
+      summary: Verificación del OTP por delivery-service (uso único, bloqueo por intentos)
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, pattern: '^[0-9]{6}$' }
+      responses:
+        '200':
+          description: Resultado de la verificación
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result]
+                properties:
+                  result: { type: string, enum: [VALID, INVALID, LOCKED, ALREADY_USED, NOT_DELIVERABLE, NOT_FOUND] }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    OrderId: { in: path, name: id, required: true, schema: { type: string } }
+    IdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: false
+      schema: { type: string, pattern: '^[A-Za-z0-9._:-]{8,128}$' }
+  responses:
+    BadRequest: { description: VALIDATION_ERROR, content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+    Forbidden: { description: FORBIDDEN, content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+    NotFound: { description: ORDER_NOT_FOUND, content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+    CatalogUnavailable: { description: CATALOG_UNAVAILABLE, content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+  schemas:
+    ApiError:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        traceId: { type: string }
+        details: {}
+    Money:
+      type: object
+      required: [amount, amountCents, currency]
+      properties:
+        amount: { type: number, example: 12.5 }
+        amountCents: { type: integer, example: 1250 }
+        currency: { type: string, enum: [PEN] }
+    DeliveryMode: { type: string, enum: [PICK-UP, DELIVERY], default: PICK-UP }
+    OrderStatus:
+      type: string
+      enum: [PENDIENTE_PAGO, PAGADO, EN_PREPARACION, LISTO_PARA_RECOJO, LISTO_PARA_REPARTO, COMPLETADO, EXPIRADO, CANCELADO]
+    Place:
+      type: object
+      required: [label, building, latitude, longitude]
+      properties:
+        label: { type: string }
+        building: { type: string }
+        latitude: { type: number }
+        longitude: { type: number }
+    DeliveryPoint:
+      allOf:
+        - $ref: '#/components/schemas/Place'
+        - type: object
+          required: [id]
+          properties:
+            id: { type: string }
+    Breakdown:
+      type: object
+      required: [subtotal, deliveryFee, serviceFee, total]
+      properties:
+        subtotal: { $ref: '#/components/schemas/Money' }
+        deliveryFee: { $ref: '#/components/schemas/Money' }
+        serviceFee: { $ref: '#/components/schemas/Money' }
+        total: { $ref: '#/components/schemas/Money' }
+    Cart:
+      type: object
+      required: [cafeteriaId, deliveryMode, items, breakdown, unavailableProductIds]
+      properties:
+        cafeteriaId: { type: string, nullable: true }
+        deliveryMode: { $ref: '#/components/schemas/DeliveryMode' }
+        dropoffPoint: { allOf: [{ $ref: '#/components/schemas/DeliveryPoint' }], nullable: true }
+        distanceMeters: { type: integer, nullable: true }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              productId: { type: string }
+              name: { type: string }
+              unitPrice: { $ref: '#/components/schemas/Money' }
+              quantity: { type: integer }
+              notes: { type: string, nullable: true }
+              lineTotal: { $ref: '#/components/schemas/Money' }
+              sellable: { type: boolean }
+        breakdown: { $ref: '#/components/schemas/Breakdown' }
+        unavailableProductIds: { type: array, items: { type: string } }
+    Order:
+      type: object
+      required: [id, buyerId, cafeteriaId, status, deliveryMode, pickup, items, breakdown, deliveryCode, expiresAt, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        buyerId: { type: string }
+        cafeteriaId: { type: string }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        deliveryMode: { $ref: '#/components/schemas/DeliveryMode' }
+        pickup: { $ref: '#/components/schemas/Place' }
+        dropoff: { allOf: [{ $ref: '#/components/schemas/Place' }], nullable: true }
+        distanceMeters: { type: integer, nullable: true }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              productId: { type: string }
+              name: { type: string }
+              unitPrice: { $ref: '#/components/schemas/Money', description: Precio congelado en el checkout }
+              quantity: { type: integer }
+              notes: { type: string, nullable: true }
+              lineTotal: { $ref: '#/components/schemas/Money' }
+        breakdown: { $ref: '#/components/schemas/Breakdown' }
+        payment:
+          type: object
+          nullable: true
+          description: Solo en PENDIENTE_PAGO
+          properties:
+            reference: { type: string }
+            amount: { $ref: '#/components/schemas/Money' }
+            expiresAt: { type: string, format: date-time }
+        deliveryCode:
+          type: string
+          nullable: true
+          pattern: '^[0-9]{6}$'
+          description: OTP de entrega; solo para el comprador, null tras su uso o para otros actores
+        expiresAt: { type: string, format: date-time }
+        paidAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }

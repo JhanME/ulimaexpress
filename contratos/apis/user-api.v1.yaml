@@ -1,0 +1,188 @@
+openapi: 3.0.3
+info:
+  title: UL Express - user-service API
+  version: 1.1.0
+  description: >-
+    Contrato oficial v1 para Usuarios y Seguridad (RF1.1-RF1.12). /api/v1 es el contrato canónico;
+    /api es un alias temporal de compatibilidad con el mock de Flutter.
+    1.1.0: solicitud de rol COURIER idempotente (409 COURIER_ALREADY_ENABLED) y listado
+    administrativo de solicitudes.
+servers:
+  - url: http://localhost:3001/api/v1
+    description: API Gateway local (v1)
+  - url: http://localhost:3002/api/v1
+    description: user-service directo (v1)
+paths:
+  /auth/register:
+    post:
+      summary: Registrar estudiante con correo institucional
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fullName, email, password]
+              properties:
+                fullName: { type: string, minLength: 2, maxLength: 150 }
+                email: { type: string, format: email }
+                password: { type: string, format: password, minLength: 8 }
+      responses:
+        '201': { description: Cuenta registrada pendiente de verificación }
+        '400': { description: Correo no institucional o datos inválidos }
+        '409': { description: Correo ya registrado }
+  /auth/verify:
+    post:
+      summary: Verificar correo institucional
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        '200': { description: Cuenta activada }
+        '400': { description: Código inválido o expirado }
+  /auth/login:
+    post:
+      summary: Iniciar sesión y obtener JWT
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, format: password, minLength: 8 }
+      responses:
+        '200': { description: Sesión iniciada }
+        '401': { description: Credenciales inválidas }
+        '403': { description: Cuenta deshabilitada o no verificada }
+  /auth/logout:
+    post:
+      summary: Cerrar sesión actual y revocar token
+      responses:
+        '204': { description: Sesión cerrada }
+        '401': { description: No autorizado }
+  /auth/sessions:
+    delete:
+      summary: Revocar todas las sesiones activas del usuario
+      responses:
+        '200': { description: Sesiones revocadas }
+        '401': { description: No autorizado }
+  /users/me:
+    get:
+      summary: Consultar perfil propio
+      responses:
+        '200': { description: Perfil del usuario }
+        '401': { description: No autorizado }
+    patch:
+      summary: Actualizar nombre del perfil propio
+      responses:
+        '200': { description: Perfil actualizado }
+        '401': { description: No autorizado }
+  /users/me/courier-role-request:
+    post:
+      summary: Solicitar habilitación como repartidor (misma cuenta; conserva STUDENT)
+      description: >-
+        Idempotente: si ya existe una solicitud PENDING se devuelve la misma. Tras la aprobación,
+        el usuario debe volver a iniciar sesión para que el JWT incluya el rol COURIER.
+      responses:
+        '202':
+          description: Solicitud registrada (o la PENDING existente)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requestId, status]
+                properties:
+                  requestId: { type: string, example: crr-45be52c3-7cf3-4c27-a559-6426806055e5 }
+                  status: { type: string, enum: [PENDING] }
+        '401': { description: No autorizado }
+        '409': { description: 'COURIER_ALREADY_ENABLED: la cuenta ya tiene el rol COURIER' }
+  /users/courier-role-requests:
+    get:
+      summary: Listar solicitudes de rol COURIER (solo ADMIN)
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [PENDING, APPROVED, REJECTED, SUPERSEDED] }
+      responses:
+        '200':
+          description: Solicitudes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        userId: { type: string }
+                        status: { type: string, enum: [PENDING, APPROVED, REJECTED, SUPERSEDED] }
+                        createdAt: { type: string, format: date-time }
+                        resolvedAt: { type: string, format: date-time, nullable: true }
+        '403': { description: Sin permisos administrativos }
+  /users/{id}/role:
+    patch:
+      summary: Modificar roles de usuario (solo ADMIN)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Roles actualizados }
+        '403': { description: Sin permisos administrativos }
+  /users/{id}/status:
+    patch:
+      summary: Habilitar o deshabilitar cuenta (solo ADMIN)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Estado actualizado }
+        '403': { description: Sin permisos administrativos }
+  /users/{id}/courier-role:
+    patch:
+      summary: Aprobar o deshabilitar capacidad de repartidor conservando rol STUDENT (solo ADMIN, RF1.9)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        '200': { description: Capacidad de repartidor actualizada }
+        '403': { description: Sin permisos administrativos }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+security:
+  - bearerAuth: []

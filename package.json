@@ -1,0 +1,38 @@
+{
+  "name": "ulexpress-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Backend de UL Express - Arquitectura de Microservicios",
+  "workspaces": [
+    "backend/shared",
+    "backend/servicios/user-service",
+    "backend/servicios/catalog-service",
+    "backend/servicios/order-service",
+    "backend/servicios/delivery-service"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "lint": "eslint \"backend/**/*.ts\"",
+    "format": "prettier --write \"backend/**/*.ts\" \"contratos/**/*.{yaml,json}\"",
+    "format:check": "prettier --check \"backend/**/*.ts\"",
+    "test:unit": "npm run test:unit --workspaces --if-present",
+    "test:integration": "npm run test:integration --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "smoke": "node scripts/demo/smoke-phase2.mjs",
+    "demo:adr": "node scripts/demo/adr-accept-race.mjs",
+    "demo:phase3": "node scripts/demo/e2e-phase3.mjs",
+    "contracts:events": "node scripts/contracts/validate-events.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.22.0",
+    "@types/jest": "^29.5.14",
+    "@types/node": "^22.13.10",
+    "eslint": "^9.22.0",
+    "eslint-config-prettier": "^10.1.1",
+    "jest": "^29.7.0",
+    "prettier": "^3.5.3",
+    "ts-jest": "^29.2.6",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.26.1"
+  }
+}

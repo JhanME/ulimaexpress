@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ulexpress.ulima.edu.pe/schemas/events/order-ready-for-delivery.v1.json",
+  "title": "order.ready_for_delivery v1",
+  "description": "Pedido DELIVERY listo: delivery-service crea la entrega y su oferta (RF3.8). Consumidor idempotente por eventId. Nunca incluye el OTP.",
+  "type": "object",
+  "required": [
+    "eventId",
+    "eventType",
+    "eventVersion",
+    "occurredAt",
+    "correlationId",
+    "producer",
+    "data"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "eventType": {
+      "const": "order.ready_for_delivery"
+    },
+    "eventVersion": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "correlationId": {
+      "type": "string"
+    },
+    "producer": {
+      "const": "order-service"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "orderId",
+        "buyerId",
+        "cafeteriaId",
+        "pickup",
+        "dropoff",
+        "distanceMeters",
+        "estimatedMinutes",
+        "compensationCents",
+        "currency",
+        "readyAt"
+      ],
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "buyerId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cafeteriaId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pickup": {
+          "type": "object",
+          "required": [
+            "label",
+            "building",
+            "latitude",
+            "longitude"
+          ],
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "building": {
+              "type": "string"
+            },
+            "latitude": {
+              "type": "number"
+            },
+            "longitude": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        },
+        "dropoff": {
+          "type": "object",
+          "required": [
+            "label",
+            "building",
+            "latitude",
+            "longitude"
+          ],
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "building": {
+              "type": "string"
+            },
+            "latitude": {
+              "type": "number"
+            },
+            "longitude": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        },
+        "distanceMeters": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "estimatedMinutes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "compensationCents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "currency": {
+          "const": "PEN"
+        },
+        "readyAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

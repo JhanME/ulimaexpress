@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ulexpress.ulima.edu.pe/schemas/events/order-paid.v1.json",
+  "title": "order.paid v1",
+  "description": "Pago aprobado y aplicado una sola vez (RF3.5). Nunca incluye el OTP.",
+  "type": "object",
+  "required": [
+    "eventId",
+    "eventType",
+    "eventVersion",
+    "occurredAt",
+    "correlationId",
+    "producer",
+    "data"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "eventType": {
+      "const": "order.paid"
+    },
+    "eventVersion": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "correlationId": {
+      "type": "string"
+    },
+    "producer": {
+      "const": "order-service"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "orderId",
+        "buyerId",
+        "cafeteriaId",
+        "deliveryMode",
+        "totalCents",
+        "paidAt"
+      ],
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "buyerId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cafeteriaId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "deliveryMode": {
+          "enum": [
+            "PICK-UP",
+            "DELIVERY"
+          ]
+        },
+        "totalCents": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "paidAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

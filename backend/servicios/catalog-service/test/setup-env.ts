@@ -1,0 +1,5 @@
+// Valores por defecto para ejecutar pruebas de integración desde el host contra el
+// PostgreSQL de Docker Compose (puerto publicado 5432). Solo se aplican si no existen.
+process.env.JWT_SECRET ??= 'dev-super-secret-change-in-production-min-32-chars';
+process.env.DB_HOST ??= 'localhost';
+process.env.NODE_ENV ??= 'test';

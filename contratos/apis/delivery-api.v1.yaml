@@ -1,0 +1,212 @@
+openapi: 3.0.3
+info:
+  title: UL Express - delivery-service API
+  version: 1.1.0
+  description: >-
+    Contrato oficial v1 para Reparto y Seguimiento (RF4.1-RF4.11), reconciliado con
+    ulexpress-delivery.openapi.json. /api/v1 es canónico; /api es alias temporal.
+    1.1.0 (compatible): Idempotency-Key opcional en la aceptación, códigos 409 detallados,
+    422 IDEMPOTENCY_KEY_REUSED y code INVALID_OTP (alineado con el mock de Flutter).
+servers:
+  - url: http://localhost:3001/api/v1
+    description: API Gateway local (v1)
+  - url: http://localhost:3003/api/v1
+    description: delivery-service directo (v1)
+paths:
+  /couriers/me:
+    get:
+      summary: Consultar perfil operativo del repartidor autenticado
+      responses:
+        '200': { description: Perfil operativo }
+        '401': { description: No autorizado }
+        '403': { description: Sin rol COURIER }
+  /couriers/me/availability:
+    patch:
+      summary: Activar o desactivar disponibilidad con consentimiento de ubicación
+      responses:
+        '200': { description: Disponibilidad actualizada }
+        '400': { description: Consentimiento requerido para DISPONIBLE }
+        '409': { description: Repartidor con entrega activa }
+  /couriers/me/location:
+    put:
+      summary: Actualizar ubicación temporal
+      responses:
+        '204': { description: Ubicación aceptada }
+        '403': { description: Sin consentimiento o sin disponibilidad/entrega activa }
+  /delivery-offers:
+    get:
+      summary: Listar oportunidades vigentes
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [PENDING, ACCEPTED, REJECTED, EXPIRED, INVALIDATED] }
+      responses:
+        '200': { description: Lista de oportunidades }
+  /delivery-offers/{offerId}/accept:
+    post:
+      summary: Aceptar oportunidad de forma atómica y exclusiva (ADR aceptación exclusiva)
+      description: >-
+        Entre aceptaciones concurrentes de la misma oferta exactamente una obtiene 200; las demás
+        reciben 409 OFFER_ALREADY_ASSIGNED. El repartidor debe estar DISPONIBLE y sin entrega activa.
+        Con Idempotency-Key, un reintento del mismo usuario con la misma clave devuelve el resultado
+        anterior (mismo cuerpo, cabecera Idempotent-Replayed: true) sin nuevos efectos.
+      parameters:
+        - name: offerId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Recomendado. Clave única por intento lógico de aceptación (8-128 caracteres [A-Za-z0-9._:-]).
+          schema: { type: string, pattern: '^[A-Za-z0-9._:-]{8,128}$', example: accept-offer-001-6f1c2a }
+      responses:
+        '200':
+          description: Entrega asignada (o resultado reproducido por Idempotency-Key)
+          headers:
+            Idempotent-Replayed:
+              description: Solo si se envió Idempotency-Key. true cuando el cuerpo es el resultado anterior.
+              schema: { type: string, enum: ['true', 'false'] }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Delivery' }
+        '400': { description: 'VALIDATION_ERROR: Idempotency-Key con formato inválido' }
+        '401': { description: No autorizado }
+        '403': { description: Sin rol COURIER o perfil no habilitado }
+        '404': { description: Oferta no encontrada }
+        '409':
+          description: >-
+            OFFER_ALREADY_ASSIGNED (otro repartidor ganó), OFFER_EXPIRED,
+            COURIER_HAS_ACTIVE_DELIVERY, COURIER_NOT_AVAILABLE, COURIER_NOT_ELIGIBLE
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
+              example:
+                code: OFFER_ALREADY_ASSIGNED
+                message: Otro repartidor acepto esta oportunidad primero.
+                traceId: 0c256637-05d1-4907-a321-cb583489371a
+        '422': { description: 'IDEMPOTENCY_KEY_REUSED: la clave ya se usó para otra oferta' }
+  /delivery-offers/{offerId}/reject:
+    post:
+      summary: Rechazar oportunidad vigente
+      parameters:
+        - name: offerId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Oferta rechazada }
+  /deliveries/{deliveryId}:
+    get:
+      summary: Consultar detalle de entrega
+      parameters:
+        - name: deliveryId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Detalle de entrega }
+  /deliveries/{deliveryId}/pickup:
+    patch:
+      summary: Registrar recojo del pedido (ASIGNADO -> RECOGIDO)
+      parameters:
+        - name: deliveryId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Entrega actualizada a RECOGIDO }
+        '409': { description: Transición inválida }
+  /deliveries/{deliveryId}/start:
+    patch:
+      summary: Registrar inicio de traslado (RECOGIDO -> EN_CAMINO)
+      parameters:
+        - name: deliveryId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Entrega actualizada a EN_CAMINO }
+        '409': { description: Transición inválida }
+  /deliveries/{deliveryId}/tracking:
+    get:
+      summary: Consultar estado, eventos y ubicación aproximada (solo durante entrega activa)
+      parameters:
+        - name: deliveryId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Seguimiento de entrega }
+  /deliveries/{deliveryId}/confirmation:
+    post:
+      summary: Confirmar entrega mediante código OTP de 6 dígitos
+      parameters:
+        - name: deliveryId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Entrega confirmada (ENTREGADO) }
+        '400': { description: 'INVALID_OTP: código inválido o expirado' }
+        '429': { description: Demasiados intentos fallidos }
+  /deliveries/{deliveryId}/abandonment:
+    post:
+      summary: Abandonar entrega antes del recojo (solo en ASIGNADO)
+      parameters:
+        - name: deliveryId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '202': { description: Abandono registrado y reasignación iniciada }
+        '409': { description: No permitido después del recojo }
+  /deliveries/{deliveryId}/incident:
+    post:
+      summary: Suspender entrega por incidencia después del recojo
+      parameters:
+        - name: deliveryId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '201': { description: Incidencia registrada y entrega en EN_INCIDENCIA }
+        '409': { description: No permitido antes del recojo }
+components:
+  schemas:
+    ApiError:
+      type: object
+      required: [code, message, traceId]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        traceId: { type: string }
+        details: { type: object, additionalProperties: true }
+    Place:
+      type: object
+      properties:
+        label: { type: string }
+        building: { type: string }
+        latitude: { type: number }
+        longitude: { type: number }
+    Delivery:
+      type: object
+      properties:
+        id: { type: string }
+        orderId: { type: string }
+        courierId: { type: string, nullable: true }
+        status:
+          type: string
+          enum: [BUSCANDO_REPARTIDOR, ASIGNADO, RECOGIDO, EN_CAMINO, ENTREGADO, SIN_REPARTIDOR, EN_INCIDENCIA, CANCELADO]
+        pickup: { $ref: '#/components/schemas/Place' }
+        dropoff: { $ref: '#/components/schemas/Place' }
+        assignedAt: { type: string, format: date-time, nullable: true }
+        updatedAt: { type: string, format: date-time }
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+security:
+  - bearerAuth: []
