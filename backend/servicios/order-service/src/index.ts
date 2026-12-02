@@ -1,4 +1,9 @@
-import { createLogger, OutboxDispatcher, RabbitMqClient, startConsumer } from '@ulexpress/shared';
+import {
+  createLogger,
+  OutboxDispatcher,
+  RabbitMqClient,
+  startConsumerWithRetry,
+} from '@ulexpress/shared';
 import { loadOrderEnv } from './config/env';
 import { createOrderApp } from './app';
 import { OrderService } from './application/services/order.service';
@@ -50,23 +55,17 @@ async function bootstrap() {
   );
 
   // Consumidor idempotente: delivery.delivered -> pedido COMPLETADO
-  let stopConsumer: (() => Promise<void>) | null = null;
-  try {
-    stopConsumer = await startConsumer(
-      env.RABBITMQ_URL,
-      env.RABBITMQ_EXCHANGE,
-      logger,
-      { queue: 'order-service.delivery-events', bindingKeys: ['delivery.delivered'] },
-      async (event) => {
-        const done = await orders.handleDeliveryDelivered(event.eventId, event.data);
-        logger.info('delivery.delivered processed', { eventId: event.eventId, applied: done });
-      },
-    );
-  } catch (err) {
-    logger.warn('Consumer not started (RabbitMQ unavailable)', {
-      error: err instanceof Error ? err.message : 'Unknown error',
-    });
-  }
+  // Reintenta hasta que RabbitMQ acepte conexiones y se reconecta si la conexión cae.
+  const stopConsumer: (() => Promise<void>) | null = startConsumerWithRetry(
+    env.RABBITMQ_URL,
+    env.RABBITMQ_EXCHANGE,
+    logger,
+    { queue: 'order-service.delivery-events', bindingKeys: ['delivery.delivered'] },
+    async (event) => {
+      const done = await orders.handleDeliveryDelivered(event.eventId, event.data);
+      logger.info('delivery.delivered processed', { eventId: event.eventId, applied: done });
+    },
+  );
 
   // Expira pedidos PENDIENTE_PAGO fuera de la ventana (RF3.4: 7 minutos)
   const expiryTimer = setInterval(() => {

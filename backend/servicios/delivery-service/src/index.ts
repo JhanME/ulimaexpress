@@ -1,4 +1,9 @@
-import { createLogger, OutboxDispatcher, RabbitMqClient, startConsumer } from '@ulexpress/shared';
+import {
+  createLogger,
+  OutboxDispatcher,
+  RabbitMqClient,
+  startConsumerWithRetry,
+} from '@ulexpress/shared';
 import { z } from 'zod';
 import { loadDeliveryEnv } from './config/env';
 import { createDeliveryApp } from './app';
@@ -87,47 +92,40 @@ async function bootstrap() {
     estimatedMinutes: z.number().int().positive(),
     compensationCents: z.number().int().nonnegative(),
   });
-  let stopConsumer: (() => Promise<void>) | null = null;
-  let stopUserConsumer: (() => Promise<void>) | null = null;
   const roleSync = new KnexCourierRoleSyncRepository(db);
   const roleSchema = z.object({ userId: z.string().min(1), courierEnabled: z.boolean() });
-  try {
-    stopConsumer = await startConsumer(
-      env.RABBITMQ_URL,
-      env.RABBITMQ_EXCHANGE,
-      logger,
-      { queue: 'delivery-service.order-events', bindingKeys: ['order.ready_for_delivery'] },
-      async (event) => {
-        const data = readySchema.parse(event.data);
-        const result = await requestRepo.createFromOrderEvent(
-          event.eventId,
-          data,
-          env.OFFER_TTL_MINUTES,
-        );
-        logger.info('order.ready_for_delivery processed', { eventId: event.eventId, ...result });
-      },
-    );
-    // user.courier_role_updated: revocar COURIER deshabilita el perfil aunque el JWT siga vigente.
-    stopUserConsumer = await startConsumer(
-      env.RABBITMQ_URL,
-      env.RABBITMQ_EXCHANGE,
-      logger,
-      { queue: 'delivery-service.user-events', bindingKeys: ['user.courier_role_updated'] },
-      async (event) => {
-        const data = roleSchema.parse(event.data);
-        const applied = await roleSync.applyCourierRoleUpdate(
-          event.eventId,
-          data.userId,
-          data.courierEnabled,
-        );
-        logger.info('user.courier_role_updated processed', { eventId: event.eventId, applied });
-      },
-    );
-  } catch (err) {
-    logger.warn('Consumer not started (RabbitMQ unavailable)', {
-      error: err instanceof Error ? err.message : 'Unknown error',
-    });
-  }
+  // Ambos consumidores reintentan hasta que RabbitMQ acepte conexiones y se reconectan si cae.
+  const stopConsumer: (() => Promise<void>) | null = startConsumerWithRetry(
+    env.RABBITMQ_URL,
+    env.RABBITMQ_EXCHANGE,
+    logger,
+    { queue: 'delivery-service.order-events', bindingKeys: ['order.ready_for_delivery'] },
+    async (event) => {
+      const data = readySchema.parse(event.data);
+      const result = await requestRepo.createFromOrderEvent(
+        event.eventId,
+        data,
+        env.OFFER_TTL_MINUTES,
+      );
+      logger.info('order.ready_for_delivery processed', { eventId: event.eventId, ...result });
+    },
+  );
+  // user.courier_role_updated: revocar COURIER deshabilita el perfil aunque el JWT siga vigente.
+  const stopUserConsumer: (() => Promise<void>) | null = startConsumerWithRetry(
+    env.RABBITMQ_URL,
+    env.RABBITMQ_EXCHANGE,
+    logger,
+    { queue: 'delivery-service.user-events', bindingKeys: ['user.courier_role_updated'] },
+    async (event) => {
+      const data = roleSchema.parse(event.data);
+      const applied = await roleSync.applyCourierRoleUpdate(
+        event.eventId,
+        data.userId,
+        data.courierEnabled,
+      );
+      logger.info('user.courier_role_updated processed', { eventId: event.eventId, applied });
+    },
+  );
 
   const app = createDeliveryApp({
     jwtSecret: env.JWT_SECRET,

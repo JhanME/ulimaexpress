@@ -85,6 +85,79 @@ export interface ConsumeOptions {
   prefetch?: number;
   /** Reintentos antes de enviar a la DLQ (<queue>.dlq). */
   maxRetries?: number;
+  /** Se invoca si la conexión se cierra sin que se haya llamado a la función de parada. */
+  onConnectionLost?: () => void;
+}
+
+/**
+ * Igual que startConsumer, pero no se rinde: si RabbitMQ no está disponible al arrancar (p. ej. el
+ * contenedor aún no acepta conexiones) reintenta cada `retryMs`, y si la conexión se pierde después
+ * vuelve a conectarse. Sin esto, un servicio que arranca antes que RabbitMQ nunca crea su cola y los
+ * eventos publicados se descartan.
+ */
+export function startConsumerWithRetry(
+  url: string,
+  exchange: string,
+  logger: Logger,
+  options: ConsumeOptions,
+  handler: (envelope: EventEnvelope) => Promise<void>,
+  retryMs = 5000,
+): () => Promise<void> {
+  let stopped = false;
+  let stopCurrent: (() => Promise<void>) | null = null;
+  let timer: NodeJS.Timeout | null = null;
+
+  const schedule = (): void => {
+    if (stopped || timer) return;
+    timer = setTimeout(() => {
+      timer = null;
+      void attempt();
+    }, retryMs);
+  };
+
+  const attempt = async (): Promise<void> => {
+    if (stopped) return;
+    try {
+      const stop = await startConsumer(
+        url,
+        exchange,
+        logger,
+        {
+          ...options,
+          onConnectionLost: () => {
+            stopCurrent = null;
+            if (stopped) return;
+            logger.warn('Consumer connection lost; reconnecting', { queue: options.queue });
+            schedule();
+          },
+        },
+        handler,
+      );
+      if (stopped) {
+        await stop();
+        return;
+      }
+      stopCurrent = stop;
+      logger.info('Consumer started', { queue: options.queue });
+    } catch (err) {
+      logger.warn('Consumer not started; retrying', {
+        queue: options.queue,
+        retryInMs: retryMs,
+        error: err instanceof Error ? err.message : 'Unknown error',
+      });
+      schedule();
+    }
+  };
+
+  void attempt();
+
+  return async () => {
+    stopped = true;
+    if (timer) clearTimeout(timer);
+    timer = null;
+    await stopCurrent?.();
+    stopCurrent = null;
+  };
 }
 
 /**
@@ -99,15 +172,32 @@ export async function startConsumer(
   handler: (envelope: EventEnvelope) => Promise<void>,
 ): Promise<() => Promise<void>> {
   const conn = await amqp.connect(url);
-  const ch = await conn.createChannel();
-  await ch.assertExchange(exchange, 'topic', { durable: true });
+  let closing = false;
+  conn.on('error', (err) => {
+    logger.error('RabbitMQ consumer connection error', {
+      queue: options.queue,
+      error: err.message,
+    });
+  });
+  conn.on('close', () => {
+    if (!closing) options.onConnectionLost?.();
+  });
   const dlq = `${options.queue}.dlq`;
-  await ch.assertQueue(dlq, { durable: true });
-  await ch.assertQueue(options.queue, { durable: true });
-  for (const key of options.bindingKeys) {
-    await ch.bindQueue(options.queue, exchange, key);
+  let ch: amqp.Channel;
+  try {
+    ch = await conn.createChannel();
+    await ch.assertExchange(exchange, 'topic', { durable: true });
+    await ch.assertQueue(dlq, { durable: true });
+    await ch.assertQueue(options.queue, { durable: true });
+    for (const key of options.bindingKeys) {
+      await ch.bindQueue(options.queue, exchange, key);
+    }
+    await ch.prefetch(options.prefetch ?? 10);
+  } catch (err) {
+    closing = true;
+    await conn.close().catch(() => undefined);
+    throw err;
   }
-  await ch.prefetch(options.prefetch ?? 10);
   const maxRetries = options.maxRetries ?? 3;
 
   await ch.consume(options.queue, (msg) => {
@@ -142,6 +232,7 @@ export async function startConsumer(
   });
 
   return async () => {
+    closing = true;
     try {
       await ch.close();
       await conn.close();
