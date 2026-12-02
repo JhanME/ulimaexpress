@@ -25,6 +25,7 @@ const deliveryEnvSchema = z.object({
     .regex(/^[0-9]{6}$/)
     .optional(),
   OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
+  OFFER_EXPIRY_SWEEP_SECONDS: z.coerce.number().int().min(5).default(30),
   OFFER_TTL_MINUTES: z.coerce.number().int().positive().default(30),
 });
 

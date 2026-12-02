@@ -1,0 +1,22 @@
+{
+  "startedAt": "2026-12-02T18:44:00.930Z",
+  "orderId": "ord-e034f71b-8faa-4c8b-8d0c-92c3a248c44b",
+  "orderReadyEvent": "818ae972-3ff7-4857-a7e1-d2699fbcdca2|PUBLISHED",
+  "offerId": "offer-5650733a-8561-45b6-84ac-9e712bbe6239",
+  "deliveryId": "delivery-d1f0e699-cd75-447a-98ba-ce6abbf10c72",
+  "orderHistory": [
+    "PENDIENTE_PAGO",
+    "PAGADO",
+    "EN_PREPARACION",
+    "LISTO_PARA_REPARTO",
+    "COMPLETADO"
+  ],
+  "deliveryEvents": [
+    "BUSCANDO_REPARTIDOR",
+    "ASIGNADO",
+    "RECOGIDO",
+    "EN_CAMINO",
+    "ENTREGADO"
+  ],
+  "finishedAt": "2026-12-02T18:44:09.795Z"
+}

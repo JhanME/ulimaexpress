@@ -21,7 +21,12 @@
     "smoke": "node scripts/demo/smoke-phase2.mjs",
     "demo:adr": "node scripts/demo/adr-accept-race.mjs",
     "demo:phase3": "node scripts/demo/e2e-phase3.mjs",
-    "contracts:events": "node scripts/contracts/validate-events.mjs"
+    "contracts:events": "node scripts/contracts/validate-events.mjs",
+    "seed:offers": "node scripts/demo/seed-offers.mjs",
+    "db:test:init": "docker exec -i ulexpress-postgres psql -v ON_ERROR_STOP=1 -U postgres -d ulexpress -f - < infra/docker/postgres/02-init-test-db.sql",
+    "pretest:integration": "npm run db:test:init",
+    "demo:prepare-offer": "node scripts/demo/prepare-offer.mjs",
+    "demo:smoke-encargado": "node scripts/demo/smoke-encargado.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.22.0",

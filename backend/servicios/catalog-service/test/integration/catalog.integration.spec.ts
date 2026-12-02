@@ -42,7 +42,7 @@ describe('catalog-service PostgreSQL integration', () => {
     await db.seed.run();
   });
   afterAll(async () => {
-    // Deja el esquema compartido en el estado sembrado (las demos en vivo usan la misma BD).
+    // Deja la base de pruebas en el estado sembrado para la siguiente ejecución.
     await db.raw(
       'TRUNCATE outbox_events, audit_logs, product_price_history, products, categories, cafeterias CASCADE',
     );

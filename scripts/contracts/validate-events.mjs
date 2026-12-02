@@ -21,7 +21,7 @@ for (const f of readdirSync(dir).filter((x) => x.endsWith('.json'))) {
 
 let failed = 0;
 let checked = 0;
-for (const role of ['order_svc', 'catalog_svc', 'delivery_svc']) {
+for (const role of ['user_svc', 'order_svc', 'catalog_svc', 'delivery_svc']) {
   const out = execFileSync('docker', ['exec', 'ulexpress-postgres', 'psql', '-U', role, '-d', 'ulexpress', '-tAc',
     'SELECT payload::text FROM outbox_events ORDER BY created_at DESC LIMIT 500'], { encoding: 'utf8' });
   for (const line of out.split('\n').filter(Boolean)) {

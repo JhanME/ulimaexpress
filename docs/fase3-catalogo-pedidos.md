@@ -34,6 +34,24 @@ Contratos: `contratos/apis/catalog-api.v1.yaml`, `contratos/apis/order-api.v1.ya
   → order-service marca `COMPLETADO` (inbox idempotente).
 - **Auditoría** y `order_status_history` / `product_price_history`: append-only por trigger.
 
+## Bandeja de ofertas (delivery-api 1.2.0)
+
+- `GET /api/v1/delivery-offers` sin parámetro = `PENDING` **vigentes**: `expires_at > now()`, sin asignar
+  y no rechazadas por ese repartidor. ACCEPTED/REJECTED/EXPIRED/INVALIDATED nunca aparecen como disponibles.
+- Rechazar es **por repartidor** (`delivery_offer_rejections`): la oferta sigue disponible para los demás.
+- Un barrido cada 30 s marca `EXPIRED` las PENDING vencidas (UPDATE condicional + auditoría).
+- `accept` revalida todo bajo bloqueo de fila: `OFFER_ALREADY_ASSIGNED`, `OFFER_EXPIRED`,
+  `OFFER_NOT_AVAILABLE`, `OFFER_REJECTED_BY_COURIER` (409). El listado no sustituye al ADR.
+
+## Cambio de rol COURIER y JWT
+
+El JWT lleva los roles del momento del login y dura 1 h (`JWT_EXPIRES_IN_SECONDS`).
+- **Conceder** COURIER: el token actual no lo incluye; el usuario debe **volver a iniciar sesión**.
+- **Retirar** COURIER: user-service revoca en la misma transacción todas las sesiones activas (401 en
+  user-service) y emite `user.courier_role_updated`. delivery-service lo consume y deshabilita el perfil
+  del repartidor (`403` en bandeja y `accept`), porque delivery-service no consulta la revocación de
+  sesiones. Una entrega ya en curso no se interrumpe.
+
 ## OTP de desarrollo 482913
 
 `DevOtpValidatorAdapter` fue sustituido por `RestOrderOtpValidatorAdapter` (delivery → order-service).
@@ -53,7 +71,14 @@ npm run smoke            # Fase 2
 npm run demo:adr         # ADR aceptación exclusiva
 npm run demo:phase3      # E2E Fase 3 (evidencia: docs/evidencia/e2e-phase3-20261202.txt)
 npm run contracts:events # payloads reales del outbox vs JSON Schema
+npm run demo:prepare-offer       # oferta PENDING lista para la demo manual (no la acepta)
+npm run demo:smoke-encargado     # smoke de la guía PowerShell + cadena completa
 ```
+
+Guía de la demo manual (celular / PC / emulador): [`docs/demo-manual.md`](demo-manual.md).
+
+Las pruebas de integración usan la base **`ulexpress_test`** (`npm run db:test:init`, se ejecuta
+automáticamente antes de `test:integration`); nunca reinician la base de la demo (`ulexpress`).
 
 Usuarios de desarrollo (contraseña `Demo1234!`): `comprador@aloe.ulima.edu.pe` (STUDENT),
 `encargado@ulima.edu.pe` (CAFETERIA_STAFF de `caf-central`), `repartidor@aloe…` / `repartidor2@aloe…` (COURIER).
@@ -62,9 +87,11 @@ Tokens de pago de prueba: cualquiera aprueba; `tok_declined` rechaza.
 ## Pendientes / límites conocidos
 
 - Proveedor de pago real y conciliación de reembolsos (hoy solo se registra `SOLICITADO` + evento).
-- Las pruebas de integración comparten la BD de desarrollo y reinician esquemas con `TRUNCATE`;
-  catálogo restaura el estado sembrado al terminar. Conviene una BD de pruebas separada.
 - `order.status_changed` incluye `paidAt`/`totalCents` solo cuando `toStatus = PAGADO` (documentado).
 - Sin lint OpenAPI con Redocly (instalación bloqueada por la política de auto-mode); se verificó parseo,
   `$ref` y cobertura ruta-a-ruta con un script.
-- Retención de claves de idempotencia e `inbox_events`: sin política aún.
+- Retención de claves de idempotencia e `inbox_events`: propuesta en
+  [`propuesta-retencion-idempotencia-inbox.md`](propuesta-retencion-idempotencia-inbox.md) (pendiente de aprobación).
+- Una oferta que vence sin repartidor deja la entrega en `BUSCANDO_REPARTIDOR` y el pedido en
+  `LISTO_PARA_REPARTO`: todavía no se re-oferta ni se notifica a order-service. Lo mismo tras un abandono.
+- Feature Flags: no implementados (por instrucción). Proveedor de pago real: requiere ADR.

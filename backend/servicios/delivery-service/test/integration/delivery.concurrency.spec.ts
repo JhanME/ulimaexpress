@@ -10,6 +10,7 @@ import { createDeliveryDb } from '../../src/infrastructure/database/knex';
 import { DevOtpValidatorAdapter } from '../../src/infrastructure/otp/dev-otp-validator.adapter';
 import {
   KnexCourierRepository,
+  KnexCourierRoleSyncRepository,
   KnexDeliveryRepository,
   KnexDeliveryRequestRepository,
   KnexOfferRepository,
@@ -64,6 +65,7 @@ describe('delivery-service PostgreSQL integration & concurrency (ADR aceptación
   beforeEach(async () => {
     // TRUNCATE no dispara el trigger row-level append-only; solo se usa para reiniciar pruebas.
     await db.raw(`TRUNCATE outbox_events, inbox_events, audit_logs, idempotency_keys, delivery_incidents,
+      delivery_offer_rejections,
       delivery_events, delivery_offers, deliveries, courier_locations, couriers CASCADE`);
     await db.seed.run();
   });
@@ -217,5 +219,170 @@ describe('delivery-service PostgreSQL integration & concurrency (ADR aceptación
     expect(await db('deliveries').where({ order_id: 'ord-it-001' })).toHaveLength(1);
     const offer = await db('delivery_offers').where({ order_id: 'ord-it-001' }).first();
     expect(offer).toMatchObject({ status: 'PENDING', compensation_cents: 300 });
+  });
+
+  describe('bandeja de ofertas (GET /delivery-offers)', () => {
+    const place = { label: 'P', building: 'B', latitude: -12.08, longitude: -76.97 };
+
+    /** Crea una entrega BUSCANDO_REPARTIDOR + oferta con el estado y vencimiento indicados. */
+    async function makeOffer(id: string, opts: { status?: string; expiresInMs: number }) {
+      await db('deliveries').insert({
+        id: `delivery-${id}`,
+        order_id: `order-${id}`,
+        buyer_id: 'usr-buyer-001',
+        status: 'BUSCANDO_REPARTIDOR',
+        pickup: JSON.stringify(place),
+        dropoff: JSON.stringify(place),
+      });
+      await db('delivery_offers').insert({
+        id,
+        delivery_id: `delivery-${id}`,
+        order_id: `order-${id}`,
+        pickup: JSON.stringify(place),
+        dropoff: JSON.stringify(place),
+        distance_meters: 200,
+        estimated_minutes: 5,
+        compensation_cents: 300,
+        status: opts.status ?? 'PENDING',
+        expires_at: new Date(Date.now() + opts.expiresInMs),
+      });
+    }
+    const list = (token: string, query = '') =>
+      request(app).get(`/api/v1/delivery-offers${query}`).set('Authorization', `Bearer ${token}`);
+    const ids = (res: request.Response) => res.body.items.map((o: { id: string }) => o.id).sort();
+
+    it('sin parámetro devuelve solo PENDING vigentes (ni vencidas, ni expiradas, ni invalidadas)', async () => {
+      await makeOffer('offer-vigente', { expiresInMs: 60_000 });
+      await makeOffer('offer-vencida', { expiresInMs: -1_000 }); // PENDING pero vencida
+      await makeOffer('offer-expirada', { status: 'EXPIRED', expiresInMs: -60_000 });
+      await makeOffer('offer-invalidada', { status: 'INVALIDATED', expiresInMs: 60_000 });
+
+      const res = await list(token1);
+      expect(res.status).toBe(200);
+      expect(ids(res)).toEqual(['offer-001', 'offer-vigente']);
+      expect(res.body.items.every((o: { status: string }) => o.status === 'PENDING')).toBe(true);
+      expect(ids(await list(token1, '?status=PENDING'))).toEqual(ids(res));
+
+      // Con filtro explícito se respeta: la vencida aparece como EXPIRED
+      const expired = await list(token1, '?status=EXPIRED');
+      expect(ids(expired)).toEqual(['offer-expirada', 'offer-vencida']);
+      expect(expired.body.items.every((o: { status: string }) => o.status === 'EXPIRED')).toBe(
+        true,
+      );
+      expect((await list(token1, '?status=NO_EXISTE')).status).toBe(400);
+    });
+
+    it('las aceptadas no reaparecen como disponibles; el ganador las ve en ACCEPTED', async () => {
+      await makeBothAvailable();
+      const acc = await request(app)
+        .post('/api/v1/delivery-offers/offer-001/accept')
+        .set('Authorization', `Bearer ${token1}`);
+      expect(acc.status).toBe(200);
+      expect(ids(await list(token1))).toEqual([]);
+      expect(ids(await list(token2))).toEqual([]);
+      expect(ids(await list(token1, '?status=ACCEPTED'))).toEqual(['offer-001']);
+      expect(ids(await list(token2, '?status=ACCEPTED'))).toEqual([]); // no ve la de otro
+      // Reintento idempotente tras aceptar: misma respuesta, sin segunda asignación
+      const key = 'it-retry-after-list-0001';
+      await makeOffer('offer-retry', { expiresInMs: 60_000 });
+      await request(app)
+        .patch('/api/v1/couriers/me/availability')
+        .set('Authorization', `Bearer ${token2}`)
+        .send({ availability: 'DISPONIBLE', locationConsent: true });
+      const first = await request(app)
+        .post('/api/v1/delivery-offers/offer-retry/accept')
+        .set('Authorization', `Bearer ${token2}`)
+        .set('Idempotency-Key', key);
+      const again = await request(app)
+        .post('/api/v1/delivery-offers/offer-retry/accept')
+        .set('Authorization', `Bearer ${token2}`)
+        .set('Idempotency-Key', key);
+      expect(first.status).toBe(200);
+      expect(again.status).toBe(200);
+      expect(again.headers['idempotent-replayed']).toBe('true');
+      expect(again.body).toEqual(first.body);
+    });
+
+    it('vencidas: el barrido las marca EXPIRED con auditoría y accept responde 409 OFFER_EXPIRED', async () => {
+      await makeBothAvailable();
+      await makeOffer('offer-por-vencer', { expiresInMs: -500 });
+      const late = await request(app)
+        .post('/api/v1/delivery-offers/offer-por-vencer/accept')
+        .set('Authorization', `Bearer ${token1}`);
+      expect(late.status).toBe(409);
+      expect(late.body.code).toBe('OFFER_EXPIRED');
+
+      const repo = new KnexOfferRepository(db);
+      expect(await repo.expireOverdue(new Date())).toEqual(['offer-por-vencer']);
+      expect(await repo.expireOverdue(new Date())).toEqual([]); // idempotente
+      expect((await db('delivery_offers').where({ id: 'offer-por-vencer' }).first()).status).toBe(
+        'EXPIRED',
+      );
+      expect(
+        await db('audit_logs').where({
+          action: 'DELIVERY_OFFER_EXPIRED',
+          entity_id: 'offer-por-vencer',
+        }),
+      ).toHaveLength(1);
+      const again = await request(app)
+        .post('/api/v1/delivery-offers/offer-por-vencer/accept')
+        .set('Authorization', `Bearer ${token2}`);
+      expect(again.body.code).toBe('OFFER_EXPIRED');
+      expect(await db('couriers').where({ availability: 'OCUPADO' })).toHaveLength(0);
+      // offer-001 (vigente) no se expira
+      expect((await db('delivery_offers').where({ id: 'offer-001' }).first()).status).toBe(
+        'PENDING',
+      );
+    });
+
+    it('el rechazo es por repartidor: sigue disponible para el otro y no reaparece para quien rechazó', async () => {
+      await makeBothAvailable();
+      const rej = await request(app)
+        .post('/api/v1/delivery-offers/offer-001/reject')
+        .set('Authorization', `Bearer ${token1}`);
+      expect(rej.status).toBe(204);
+      const rejAgain = await request(app)
+        .post('/api/v1/delivery-offers/offer-001/reject')
+        .set('Authorization', `Bearer ${token1}`);
+      expect(rejAgain.status).toBe(204); // idempotente
+
+      expect(ids(await list(token1))).toEqual([]);
+      expect(ids(await list(token2))).toEqual(['offer-001']);
+      const mine = await list(token1, '?status=REJECTED');
+      expect(ids(mine)).toEqual(['offer-001']);
+      expect(mine.body.items[0].status).toBe('REJECTED');
+
+      const blocked = await request(app)
+        .post('/api/v1/delivery-offers/offer-001/accept')
+        .set('Authorization', `Bearer ${token1}`);
+      expect(blocked.status).toBe(409);
+      expect(blocked.body.code).toBe('OFFER_REJECTED_BY_COURIER');
+      const ok = await request(app)
+        .post('/api/v1/delivery-offers/offer-001/accept')
+        .set('Authorization', `Bearer ${token2}`);
+      expect(ok.status).toBe(200);
+      expect(await db('delivery_offer_rejections')).toHaveLength(1);
+      expect(await db('audit_logs').where({ action: 'DELIVERY_OFFER_REJECTED' })).toHaveLength(1);
+    });
+  });
+
+  it('user.courier_role_updated (COURIER retirado) deshabilita al repartidor aunque su JWT siga vigente', async () => {
+    await makeBothAvailable();
+    const sync = new KnexCourierRoleSyncRepository(db);
+    const eventId = '5d0f3c2a-7b1e-4c8d-9a6f-2e3b4c5d6e7f';
+    expect(await sync.applyCourierRoleUpdate(eventId, 'usr-courier-001', false)).toBe(true);
+    expect(await sync.applyCourierRoleUpdate(eventId, 'usr-courier-001', false)).toBe(false);
+    const c = await db('couriers').where({ user_id: 'usr-courier-001' }).first();
+    expect(c).toMatchObject({ enabled: false, availability: 'NO_DISPONIBLE' });
+
+    const list = await request(app)
+      .get('/api/v1/delivery-offers')
+      .set('Authorization', `Bearer ${token1}`);
+    expect(list.status).toBe(403);
+    const acc = await request(app)
+      .post('/api/v1/delivery-offers/offer-001/accept')
+      .set('Authorization', `Bearer ${token1}`);
+    expect(acc.status).toBe(403);
+    expect(await db('audit_logs').where({ action: 'COURIER_DISABLED' })).toHaveLength(1);
   });
 });

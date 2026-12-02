@@ -16,6 +16,7 @@ import {
 import {
   AcceptOfferResult,
   CourierRepository,
+  CourierRoleSyncRepository,
   DeliveryRequest,
   DeliveryRequestRepository,
   DeliveryRepository,
@@ -142,32 +143,100 @@ export class KnexCourierRepository implements CourierRepository {
 export class KnexOfferRepository implements OfferRepository {
   constructor(private readonly db: Knex) {}
 
-  async listForCourier(courierId: string, status?: OfferStatus): Promise<DeliveryOffer[]> {
-    const query = this.db('delivery_offers')
-      .where((qb) => {
-        qb.whereNull('courier_id').orWhere('courier_id', courierId);
-      })
-      .orderBy('created_at', 'desc');
+  async listForCourier(courierId: string, status: OfferStatus): Promise<DeliveryOffer[]> {
+    const now = new Date();
+    const rejectedByMe = this.db('delivery_offer_rejections')
+      .select('offer_id')
+      .where({ courier_id: courierId });
+    const query = this.db('delivery_offers as o').select('o.*').orderBy('o.created_at', 'desc');
 
-    if (status) {
-      query.andWhere('status', status);
+    switch (status) {
+      case 'PENDING':
+        // Bandeja vigente: nunca vencidas, nunca asignadas, nunca rechazadas por este repartidor.
+        query
+          .where('o.status', 'PENDING')
+          .andWhere('o.expires_at', '>', now)
+          .whereNull('o.courier_id')
+          .whereNotIn('o.id', rejectedByMe);
+        break;
+      case 'ACCEPTED':
+        query.where({ 'o.status': 'ACCEPTED', 'o.courier_id': courierId });
+        break;
+      case 'REJECTED':
+        query
+          .where((qb) =>
+            qb
+              .whereIn('o.id', rejectedByMe)
+              .orWhere((q) => q.where({ 'o.status': 'REJECTED', 'o.courier_id': courierId })),
+          )
+          .limit(50);
+        break;
+      case 'EXPIRED':
+        // Incluye las vencidas que el barrido aún no marcó.
+        query
+          .where((qb) =>
+            qb
+              .where('o.status', 'EXPIRED')
+              .orWhere((q) => q.where('o.status', 'PENDING').andWhere('o.expires_at', '<=', now)),
+          )
+          .andWhere((qb) => qb.whereNull('o.courier_id').orWhere('o.courier_id', courierId))
+          .limit(50);
+        break;
+      default:
+        query
+          .where('o.status', status)
+          .andWhere((qb) => qb.whereNull('o.courier_id').orWhere('o.courier_id', courierId))
+          .limit(50);
     }
 
     const rows = await query;
-    return rows.map((row) => ({
-      id: String(row.id),
-      deliveryId: String(row.delivery_id),
-      orderId: String(row.order_id),
-      courierId: row.courier_id ? String(row.courier_id) : null,
-      pickup: parseJson<Place>(row.pickup),
-      dropoff: parseJson<Place>(row.dropoff),
-      distanceMeters: Number(row.distance_meters),
-      estimatedMinutes: Number(row.estimated_minutes),
-      compensationCents: Number(row.compensation_cents),
-      currency: 'PEN',
-      status: row.status as OfferStatus,
-      expiresAt: new Date(row.expires_at),
-    }));
+    return rows.map((row) => {
+      const expiresAt = toDate(row.expires_at);
+      let effective = row.status as OfferStatus;
+      if (status === 'REJECTED') effective = 'REJECTED';
+      else if (effective === 'PENDING' && expiresAt.getTime() <= now.getTime())
+        effective = 'EXPIRED';
+      return {
+        id: String(row.id),
+        deliveryId: String(row.delivery_id),
+        orderId: String(row.order_id),
+        courierId: row.courier_id ? String(row.courier_id) : null,
+        pickup: parseJson<Place>(row.pickup),
+        dropoff: parseJson<Place>(row.dropoff),
+        distanceMeters: Number(row.distance_meters),
+        estimatedMinutes: Number(row.estimated_minutes),
+        compensationCents: Number(row.compensation_cents),
+        currency: 'PEN',
+        status: effective,
+        expiresAt,
+      };
+    });
+  }
+
+  async expireOverdue(now: Date): Promise<string[]> {
+    return this.db.transaction(async (trx) => {
+      // UPDATE condicional: una oferta aceptada en paralelo (lock de fila en accept) ya no está
+      // PENDING cuando PostgreSQL reevalúa el WHERE, así que no se expira.
+      const expired: Array<{ id: string; delivery_id: string; order_id: string }> = await trx(
+        'delivery_offers',
+      )
+        .where('status', 'PENDING')
+        .andWhere('expires_at', '<=', now)
+        .update({ status: 'EXPIRED' })
+        .returning(['id', 'delivery_id', 'order_id']);
+      if (expired.length > 0) {
+        await trx('audit_logs').insert(
+          expired.map((o) => ({
+            actor_id: 'svc:delivery-service',
+            entity_type: 'DELIVERY_OFFER',
+            entity_id: o.id,
+            action: 'DELIVERY_OFFER_EXPIRED',
+            metadata: JSON.stringify({ deliveryId: o.delivery_id, orderId: o.order_id }),
+          })),
+        );
+      }
+      return expired.map((o) => o.id);
+    });
   }
 
   /**
@@ -244,15 +313,24 @@ export class KnexOfferRepository implements OfferRepository {
       }
     }
 
-    if (offer.status !== 'PENDING') {
+    // El listado vigente es solo una ayuda de UI: la regla se valida aquí, bajo el lock.
+    if (offer.status === 'ACCEPTED') {
       throw new ConflictError(
         'Otro repartidor acepto esta oportunidad primero.',
         'OFFER_ALREADY_ASSIGNED',
       );
     }
-
-    if (new Date(offer.expires_at).getTime() <= Date.now()) {
+    if (offer.status === 'EXPIRED' || toDate(offer.expires_at).getTime() <= Date.now()) {
       throw new ConflictError('La oportunidad de entrega expiro.', 'OFFER_EXPIRED');
+    }
+    if (offer.status !== 'PENDING') {
+      throw new ConflictError('La oportunidad ya no esta disponible.', 'OFFER_NOT_AVAILABLE');
+    }
+    const rejected = await trx('delivery_offer_rejections')
+      .where({ offer_id: params.offerId, courier_id: params.courierId })
+      .first();
+    if (rejected) {
+      throw new ConflictError('Ya rechazaste esta oportunidad.', 'OFFER_REJECTED_BY_COURIER');
     }
 
     const courier = await trx('couriers').where({ id: params.courierId }).forUpdate().first();
@@ -353,17 +431,33 @@ export class KnexOfferRepository implements OfferRepository {
     return { delivery: mapDeliveryRow(deliveryRow), replayed: false };
   }
 
-  async rejectOffer(offerId: string, courierId: string): Promise<void> {
-    const offer = await this.db('delivery_offers').where({ id: offerId }).first();
-    if (!offer) {
-      throw new NotFoundError('No se encontro la oportunidad de entrega.');
-    }
-    if (offer.status !== 'PENDING') {
-      throw new ConflictError('La oportunidad ya no esta vigente.', 'CONFLICT');
-    }
-    await this.db('delivery_offers').where({ id: offerId }).update({
-      status: 'REJECTED',
-      courier_id: courierId,
+  async rejectOffer(offerId: string, courierId: string, actorUserId: string): Promise<void> {
+    await this.db.transaction(async (trx) => {
+      const offer = await trx('delivery_offers').where({ id: offerId }).forUpdate().first();
+      if (!offer) {
+        throw new NotFoundError('No se encontro la oportunidad de entrega.');
+      }
+      const already = await trx('delivery_offer_rejections')
+        .where({ offer_id: offerId, courier_id: courierId })
+        .first();
+      if (already) return; // idempotente
+      if (offer.status === 'ACCEPTED') {
+        throw new ConflictError('La oportunidad ya fue asignada.', 'OFFER_ALREADY_ASSIGNED');
+      }
+      if (offer.status === 'EXPIRED' || toDate(offer.expires_at).getTime() <= Date.now()) {
+        throw new ConflictError('La oportunidad de entrega expiro.', 'OFFER_EXPIRED');
+      }
+      if (offer.status !== 'PENDING') {
+        throw new ConflictError('La oportunidad ya no esta disponible.', 'OFFER_NOT_AVAILABLE');
+      }
+      await trx('delivery_offer_rejections').insert({ offer_id: offerId, courier_id: courierId });
+      await trx('audit_logs').insert({
+        actor_id: actorUserId,
+        entity_type: 'DELIVERY_OFFER',
+        entity_id: offerId,
+        action: 'DELIVERY_OFFER_REJECTED',
+        metadata: JSON.stringify({ courierId }),
+      });
     });
   }
 }
@@ -705,6 +799,44 @@ export class KnexDeliveryRequestRepository implements DeliveryRequestRepository 
         metadata: JSON.stringify({ orderId: r.orderId, offerId, eventId }),
       });
       return { created: true, deliveryId, offerId };
+    });
+  }
+}
+
+export class KnexCourierRoleSyncRepository implements CourierRoleSyncRepository {
+  constructor(private readonly db: Knex) {}
+
+  async applyCourierRoleUpdate(
+    eventId: string,
+    userId: string,
+    courierEnabled: boolean,
+  ): Promise<boolean> {
+    return this.db.transaction(async (trx) => {
+      const inserted = await trx('inbox_events')
+        .insert({ event_id: eventId, event_type: 'user.courier_role_updated' })
+        .onConflict('event_id')
+        .ignore()
+        .returning('event_id');
+      if (inserted.length === 0) return false;
+
+      // Si nunca operó como repartidor no hay perfil: se creará habilitado en su primer uso.
+      const courier = await trx('couriers').where({ user_id: userId }).forUpdate().first();
+      if (!courier) return true;
+
+      const patch: Record<string, unknown> = { enabled: courierEnabled, updated_at: new Date() };
+      // Al deshabilitar se retira de la bandeja; una entrega ya en curso no se interrumpe.
+      if (!courierEnabled && courier.availability === 'DISPONIBLE') {
+        patch.availability = 'NO_DISPONIBLE';
+      }
+      await trx('couriers').where({ id: courier.id }).update(patch);
+      await trx('audit_logs').insert({
+        actor_id: 'svc:user-service',
+        entity_type: 'COURIER',
+        entity_id: String(courier.id),
+        action: courierEnabled ? 'COURIER_ENABLED' : 'COURIER_DISABLED',
+        metadata: JSON.stringify({ userId, eventId }),
+      });
+      return true;
     });
   }
 }

@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ulexpress.ulima.edu.pe/schemas/events/user-courier-role-updated.v1.json",
+  "title": "user.courier_role_updated v1",
+  "description": "Rol COURIER concedido o retirado por un ADMIN. delivery-service lo consume (idempotente por eventId) para habilitar/deshabilitar el perfil de repartidor. Al retirarlo, user-service además revoca las sesiones activas del usuario.",
+  "type": "object",
+  "required": [
+    "eventId",
+    "eventType",
+    "eventVersion",
+    "occurredAt",
+    "correlationId",
+    "producer",
+    "data"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "eventType": {
+      "const": "user.courier_role_updated"
+    },
+    "eventVersion": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "correlationId": {
+      "type": "string"
+    },
+    "producer": {
+      "const": "user-service"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "userId",
+        "courierEnabled",
+        "roles"
+      ],
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "courierEnabled": {
+          "type": "boolean"
+        },
+        "roles": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "STUDENT",
+              "COURIER",
+              "CAFETERIA_STAFF",
+              "SUPPORT",
+              "ADMIN"
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

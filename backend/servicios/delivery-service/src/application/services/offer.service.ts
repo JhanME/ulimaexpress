@@ -8,6 +8,7 @@ import {
 
 export interface OfferDto {
   id: string;
+  deliveryId: string;
   orderId: string;
   pickup: Delivery['pickup'];
   dropoff: Delivery['dropoff'];
@@ -40,9 +41,11 @@ export class OfferService {
       throw new ForbiddenError('Tu perfil de repartidor no se encuentra habilitado.');
     }
 
-    const list = await this.offers.listForCourier(courier.id, status);
+    // Sin parámetro: solo la bandeja vigente (PENDING no vencidas).
+    const list = await this.offers.listForCourier(courier.id, status ?? 'PENDING');
     const items: OfferDto[] = list.map((o) => ({
       id: o.id,
+      deliveryId: o.deliveryId,
       orderId: o.orderId,
       pickup: o.pickup,
       dropoff: o.dropoff,
@@ -84,6 +87,6 @@ export class OfferService {
       throw new ForbiddenError('Tu perfil de repartidor no se encuentra habilitado.');
     }
 
-    await this.offers.rejectOffer(offerId, courier.id);
+    await this.offers.rejectOffer(offerId, courier.id, userId);
   }
 }

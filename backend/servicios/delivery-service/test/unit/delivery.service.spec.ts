@@ -73,7 +73,7 @@ describe('delivery-service HTTP & domain rules', () => {
 
   const offerRepo: OfferRepository = {
     async listForCourier(_courierId, status) {
-      return [...offersMap.values()].filter((o) => !status || o.status === status);
+      return [...offersMap.values()].filter((o) => o.status === status);
     },
     async acceptOfferAtomically({ offerId, courierId, actorUserId, idempotencyKey }) {
       const replayKey = idempotencyKey ? `${actorUserId}:${idempotencyKey}` : null;
@@ -115,6 +115,9 @@ describe('delivery-service HTTP & domain rules', () => {
     async rejectOffer(offerId) {
       const offer = offersMap.get(offerId);
       if (offer) offer.status = 'REJECTED';
+    },
+    async expireOverdue() {
+      return [];
     },
   };
 

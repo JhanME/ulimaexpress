@@ -220,11 +220,26 @@ export class KnexUserRepository implements UserRepository {
           resolved_at: new Date(),
         });
 
+      // Quitar COURIER revoca las sesiones activas: el JWT vigente aún lleva el rol.
+      // (Conceder COURIER no revoca: el usuario debe volver a iniciar sesión para obtenerlo.)
+      const revokedSessions =
+        !enabled && currentRoles.includes('COURIER')
+          ? await trx('sessions')
+              .where({ user_id: id })
+              .whereNull('revoked_at')
+              .update({ revoked_at: new Date() })
+          : 0;
+
       await trx('audit_logs').insert({
         actor_id: actorId,
         target_user_id: id,
         action: 'COURIER_ROLE_UPDATED',
-        metadata: JSON.stringify({ enabled, previousRoles: currentRoles, newRoles: nextRoles }),
+        metadata: JSON.stringify({
+          enabled,
+          previousRoles: currentRoles,
+          newRoles: nextRoles,
+          revokedSessions,
+        }),
       });
 
       await insertOutboxEvent(trx, {

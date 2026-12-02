@@ -1,12 +1,15 @@
 openapi: 3.0.3
 info:
   title: UL Express - delivery-service API
-  version: 1.1.0
+  version: 1.2.0
   description: >-
     Contrato oficial v1 para Reparto y Seguimiento (RF4.1-RF4.11), reconciliado con
     ulexpress-delivery.openapi.json. /api/v1 es canónico; /api es alias temporal.
     1.1.0 (compatible): Idempotency-Key opcional en la aceptación, códigos 409 detallados,
     422 IDEMPOTENCY_KEY_REUSED y code INVALID_OTP (alineado con el mock de Flutter).
+    1.2.0 (compatible): GET /delivery-offers devuelve PENDING vigentes por defecto; las ofertas
+    vencidas pasan a EXPIRED; el rechazo es por repartidor; nuevos 409 OFFER_NOT_AVAILABLE y
+    OFFER_REJECTED_BY_COURIER.
 servers:
   - url: http://localhost:3001/api/v1
     description: API Gateway local (v1)
@@ -35,14 +38,38 @@ paths:
         '403': { description: Sin consentimiento o sin disponibilidad/entrega activa }
   /delivery-offers:
     get:
-      summary: Listar oportunidades vigentes
+      summary: Bandeja de oportunidades del repartidor (por defecto, solo las vigentes)
+      description: >-
+        Sin `status` equivale a `status=PENDING`: ofertas PENDING con `expiresAt` futuro, sin
+        repartidor asignado y que el repartidor autenticado no rechazó. Una oferta ACCEPTED,
+        REJECTED (por él), EXPIRED o INVALIDATED nunca aparece como disponible.
+        Filtros explícitos: ACCEPTED = aceptadas por él; REJECTED = rechazadas por él;
+        EXPIRED = vencidas (incluye PENDING vencidas aún no barridas, informadas como EXPIRED);
+        INVALIDATED = anuladas. Los historiales devuelven como máximo 50, más recientes primero.
+        delivery-service marca EXPIRED las PENDING vencidas cada OFFER_EXPIRY_SWEEP_SECONDS (30 s).
+        El listado es solo una vista: la exclusividad y la vigencia se validan otra vez en
+        POST /delivery-offers/{offerId}/accept bajo bloqueo de fila (ADR).
       parameters:
         - name: status
           in: query
           required: false
-          schema: { type: string, enum: [PENDING, ACCEPTED, REJECTED, EXPIRED, INVALIDATED] }
+          schema:
+            type: string
+            enum: [PENDING, ACCEPTED, REJECTED, EXPIRED, INVALIDATED]
+            default: PENDING
       responses:
-        '200': { description: Lista de oportunidades }
+        '200':
+          description: Lista de oportunidades
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/DeliveryOffer' } }
+                  total: { type: integer }
+        '400': { description: VALIDATION_ERROR (status desconocido) }
+        '403': { description: 'FORBIDDEN: sin rol COURIER o perfil de repartidor deshabilitado' }
   /delivery-offers/{offerId}/accept:
     post:
       summary: Aceptar oportunidad de forma atómica y exclusiva (ADR aceptación exclusiva)
@@ -77,7 +104,8 @@ paths:
         '404': { description: Oferta no encontrada }
         '409':
           description: >-
-            OFFER_ALREADY_ASSIGNED (otro repartidor ganó), OFFER_EXPIRED,
+            OFFER_ALREADY_ASSIGNED (otro repartidor ganó), OFFER_EXPIRED (vencida o EXPIRED),
+            OFFER_NOT_AVAILABLE (INVALIDATED), OFFER_REJECTED_BY_COURIER (la rechazó antes),
             COURIER_HAS_ACTIVE_DELIVERY, COURIER_NOT_AVAILABLE, COURIER_NOT_ELIGIBLE
           content:
             application/json:
@@ -89,14 +117,23 @@ paths:
         '422': { description: 'IDEMPOTENCY_KEY_REUSED: la clave ya se usó para otra oferta' }
   /delivery-offers/{offerId}/reject:
     post:
-      summary: Rechazar oportunidad vigente
+      summary: Rechazar oportunidad vigente (solo para el repartidor autenticado)
+      description: >-
+        El rechazo es por repartidor e idempotente: la oferta deja de aparecer en su bandeja pero
+        sigue PENDING y disponible para los demás repartidores.
       parameters:
         - name: offerId
           in: path
           required: true
           schema: { type: string }
       responses:
-        '204': { description: Oferta rechazada }
+        '204': { description: Oferta rechazada (o ya rechazada por este repartidor) }
+        '404': { description: Oferta no encontrada }
+        '409':
+          description: OFFER_ALREADY_ASSIGNED, OFFER_EXPIRED, OFFER_NOT_AVAILABLE
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiError' }
   /deliveries/{deliveryId}:
     get:
       summary: Consultar detalle de entrega
@@ -175,6 +212,25 @@ paths:
         '409': { description: No permitido antes del recojo }
 components:
   schemas:
+    DeliveryOffer:
+      type: object
+      required: [id, deliveryId, orderId, pickup, dropoff, distanceMeters, estimatedMinutes, compensation, status, expiresAt]
+      properties:
+        id: { type: string }
+        deliveryId: { type: string, description: 'Añadido en 1.2.0; los clientes pueden ignorarlo' }
+        orderId: { type: string }
+        pickup: { $ref: '#/components/schemas/Place' }
+        dropoff: { $ref: '#/components/schemas/Place' }
+        distanceMeters: { type: integer }
+        estimatedMinutes: { type: integer }
+        compensation:
+          type: object
+          required: [amount, currency]
+          properties:
+            amount: { type: number, example: 3 }
+            currency: { type: string, enum: [PEN] }
+        status: { type: string, enum: [PENDING, ACCEPTED, REJECTED, EXPIRED, INVALIDATED] }
+        expiresAt: { type: string, format: date-time }
     ApiError:
       type: object
       required: [code, message, traceId]

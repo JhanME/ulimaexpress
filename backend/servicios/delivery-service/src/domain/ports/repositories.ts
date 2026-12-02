@@ -30,14 +30,21 @@ export interface AcceptOfferResult {
 }
 
 export interface OfferRepository {
-  listForCourier(courierId: string, status?: OfferStatus): Promise<DeliveryOffer[]>;
+  /**
+   * Bandeja del repartidor. PENDING = vigentes (no vencidas, sin asignar y no rechazadas por él);
+   * ACCEPTED = aceptadas por él; REJECTED = rechazadas por él; EXPIRED / INVALIDATED = historial.
+   */
+  listForCourier(courierId: string, status: OfferStatus): Promise<DeliveryOffer[]>;
   acceptOfferAtomically(params: {
     offerId: string;
     courierId: string;
     actorUserId: string;
     idempotencyKey?: string;
   }): Promise<AcceptOfferResult>;
-  rejectOffer(offerId: string, courierId: string): Promise<void>;
+  /** Rechazo por repartidor (idempotente). La oferta sigue vigente para los demás. */
+  rejectOffer(offerId: string, courierId: string, actorUserId: string): Promise<void>;
+  /** Marca EXPIRED las ofertas PENDING vencidas; devuelve los ids expirados. */
+  expireOverdue(now: Date): Promise<string[]>;
 }
 
 export interface DeliveryRepository {
@@ -96,6 +103,15 @@ export interface DeliveryRequestRepository {
     request: DeliveryRequest,
     offerTtlMinutes: number,
   ): Promise<{ created: boolean; deliveryId?: string; offerId?: string }>;
+}
+
+/** Sincroniza la habilitación del repartidor desde user.courier_role_updated (idempotente). */
+export interface CourierRoleSyncRepository {
+  applyCourierRoleUpdate(
+    eventId: string,
+    userId: string,
+    courierEnabled: boolean,
+  ): Promise<boolean>;
 }
 
 export interface OrderOtpValidatorPort {

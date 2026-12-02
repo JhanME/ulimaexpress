@@ -111,7 +111,10 @@ reutilización de clave, 409 `COURIER_NOT_AVAILABLE`).
 - `Idempotency-Key` es **opcional** para no romper el cliente Flutter actual; se recomienda enviarla.
   Sin clave, un reintento tras un 200 perdido recibe `409 OFFER_ALREADY_ASSIGNED`.
 - Las claves de idempotencia no expiran todavía (pendiente: política de retención).
-- El trigger append-only no bloquea `TRUNCATE`; las pruebas de integración lo usan para reiniciar el esquema
-  de desarrollo. En producción el rol de servicio no debería poseer la tabla (pendiente al definir despliegue).
+- El trigger append-only no bloquea `TRUNCATE`; las pruebas de integración lo usan solo en la base
+  separada `ulexpress_test`. En producción el rol de servicio no debería poseer la tabla (pendiente al definir despliegue).
 - Tras aprobar el rol COURIER, el usuario debe volver a iniciar sesión para que el JWT incluya el rol.
+  Al retirarlo se revocan sus sesiones y delivery-service deshabilita el perfil (ver `docs/fase3-catalogo-pedidos.md`).
+- El listado `GET /delivery-offers` (PENDING vigentes por defecto) es una vista: no reemplaza las
+  validaciones de `accept`, que siguen bajo bloqueo de fila (incluye `OFFER_EXPIRED` y `OFFER_REJECTED_BY_COURIER`).
 - Feature Flags: fuera de alcance en esta iteración, por instrucción.

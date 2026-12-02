@@ -2,4 +2,6 @@
 // PostgreSQL de Docker Compose (puerto publicado 5432). Solo se aplican si no existen.
 process.env.JWT_SECRET ??= 'dev-super-secret-change-in-production-min-32-chars';
 process.env.DB_HOST ??= 'localhost';
+// Base de pruebas separada: nunca se reinicia la base de desarrollo/demo (ulexpress).
+process.env.DB_NAME ??= 'ulexpress_test';
 process.env.NODE_ENV ??= 'test';

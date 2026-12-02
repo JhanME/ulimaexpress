@@ -1,0 +1,160 @@
+// [SOLO DESARROLLO] Prepara una oferta de reparto PENDING para la demo manual.
+// Todo se hace por la API pública del gateway: no modifica PostgreSQL directamente y no borra
+// auditoría (cada paso queda auditado por los servicios).
+//
+// 1. Libera a los dos repartidores de demo de entregas anteriores:
+//    ASIGNADO -> abandono; RECOGIDO/EN_CAMINO -> se completa con su OTP.
+// 2. Los deja DISPONIBLE (con consentimiento de ubicación).
+// 3. Retira de su bandeja las ofertas PENDING antiguas (rechazo por repartidor, auditado).
+// 4. Crea un pedido real DELIVERY: carrito -> checkout -> pago -> cocina LISTO_PARA_REPARTO.
+// 5. Espera la oferta creada desde order.ready_for_delivery e imprime offerId y deliveryId.
+//    NO acepta la oferta.
+//
+// Uso: npm run demo:prepare-offer
+//      npm run demo:prepare-offer -- --solo-repartidores   (pasos 1-3: sin crear oferta, para la
+//                                                         demo manual donde el pedido lo hace el celular)
+import { http, login, sleep } from './lib.mjs';
+
+const PASS = 'Demo1234!';
+const DEV_STATIC_OTP = '482913'; // solo para entregas sembradas sin pedido real
+const TAG = '[DEMO DEV]';
+const ONLY_COURIERS = process.argv.includes('--solo-repartidores');
+
+function must(res, label) {
+  if (res.status >= 300) {
+    throw new Error(`${label} -> HTTP ${res.status} ${JSON.stringify(res.body)}`);
+  }
+  return res.body;
+}
+const log = (msg) => console.log(`  ${msg}`);
+
+console.log(`\n${TAG} Preparando oferta para la demo manual (datos de desarrollo)\n`);
+
+const [buyer, staff, c1, c2] = await Promise.all([
+  login('comprador@aloe.ulima.edu.pe', PASS),
+  login('encargado@ulima.edu.pe', PASS),
+  login('repartidor@aloe.ulima.edu.pe', PASS),
+  login('repartidor2@aloe.ulima.edu.pe', PASS),
+]);
+const B = { token: buyer.accessToken };
+const S = { token: staff.accessToken };
+const couriers = [
+  { name: 'repartidor@aloe.ulima.edu.pe', token: c1.accessToken },
+  { name: 'repartidor2@aloe.ulima.edu.pe', token: c2.accessToken },
+];
+
+// 1-2. Liberar y dejar DISPONIBLE
+console.log('1. Repartidores');
+for (const c of couriers) {
+  const T = { token: c.token };
+  const me = must(await http('GET', '/couriers/me', T), `perfil ${c.name}`);
+  if (!me.enabled) throw new Error(`${c.name} no está habilitado como repartidor`);
+  if (me.activeDeliveryId) {
+    const id = me.activeDeliveryId;
+    const d = must(await http('GET', `/deliveries/${id}`, T), 'entrega activa');
+    log(`${c.name}: entrega activa ${id} (${d.status})`);
+    if (d.status === 'ASIGNADO') {
+      must(
+        await http('POST', `/deliveries/${id}/abandonment`, {
+          ...T,
+          body: { reason: 'OTHER', notes: `${TAG} liberar repartidor para la demo` },
+        }),
+        'abandono',
+      );
+      log('  -> abandonada (vuelve a BUSCANDO_REPARTIDOR)');
+    } else if (d.status === 'RECOGIDO' || d.status === 'EN_CAMINO') {
+      if (d.status === 'RECOGIDO') must(await http('PATCH', `/deliveries/${id}/start`, T), 'start');
+      const order = await http('GET', `/orders/${d.orderId}`, B);
+      const code = order.status === 200 && order.body.deliveryCode ? order.body.deliveryCode : DEV_STATIC_OTP;
+      must(await http('POST', `/deliveries/${id}/confirmation`, { ...T, body: { code } }), 'confirmación');
+      log(`  -> completada con ${code === DEV_STATIC_OTP ? 'OTP de desarrollo (entrega sembrada)' : 'el OTP real del pedido'}`);
+    } else {
+      throw new Error(`No se puede liberar por API una entrega en ${d.status}; resuélvala manualmente.`);
+    }
+  }
+  const av = must(
+    await http('PATCH', '/couriers/me/availability', {
+      ...T,
+      body: { availability: 'DISPONIBLE', locationConsent: true },
+    }),
+    'disponibilidad',
+  );
+  log(`${c.name}: ${av.availability}`);
+}
+
+// 3. Bandeja limpia: rechazar (por repartidor) ofertas PENDING antiguas
+console.log('2. Bandeja de ofertas');
+for (const c of couriers) {
+  const T = { token: c.token };
+  const pending = must(await http('GET', '/delivery-offers', T), 'bandeja').items;
+  for (const o of pending) {
+    await http('POST', `/delivery-offers/${o.id}/reject`, T);
+  }
+  log(`${c.name}: ${pending.length} oferta(s) antigua(s) retirada(s) de su bandeja`);
+}
+
+if (ONLY_COURIERS) {
+  console.log(`
+${TAG} Repartidores libres y DISPONIBLE, bandejas vacías. No se creó oferta.
+`);
+  process.exit(0);
+}
+
+// 4. Pedido real DELIVERY
+console.log('3. Pedido real (comprador + encargado)');
+await http('PATCH', '/products/prd-cafe-americano/availability', {
+  ...S,
+  body: { availability: 'DISPONIBLE' },
+});
+await http('DELETE', '/cart', B);
+must(
+  await http('POST', '/cart/items', {
+    ...B,
+    body: { productId: 'prd-cafe-americano', quantity: 1, notes: `${TAG} pedido de prueba` },
+  }),
+  'carrito',
+);
+const order = must(
+  await http('POST', '/orders/checkout', {
+    ...B,
+    body: {
+      deliveryMode: 'DELIVERY',
+      dropoffPointId: 'pt-pabellon-v',
+      dropoffReference: `${TAG} Aula V-305`,
+    },
+  }),
+  'checkout',
+);
+must(
+  await http('POST', `/orders/${order.id}/payments`, { ...B, body: { paymentToken: 'tok_demo_dev' } }),
+  'pago',
+);
+const otp = must(await http('GET', `/orders/${order.id}`, B), 'pedido').deliveryCode;
+for (const status of ['EN_PREPARACION', 'LISTO_PARA_REPARTO']) {
+  must(await http('PATCH', `/orders/${order.id}/kitchen-status`, { ...S, body: { status } }), status);
+}
+log(`pedido ${order.id}: LISTO_PARA_REPARTO`);
+
+// 5. Esperar la oferta (consumidor de order.ready_for_delivery)
+let offer;
+for (let i = 0; i < 40 && !offer; i++) {
+  const r = await http('GET', '/delivery-offers?status=PENDING', { token: c1.accessToken });
+  offer = r.body.items?.find((o) => o.orderId === order.id);
+  if (!offer) await sleep(500);
+}
+if (!offer) throw new Error('La oferta no apareció en 20 s: revise RabbitMQ y los logs de delivery-service.');
+const seenBy2 = (await http('GET', '/delivery-offers', { token: c2.accessToken })).body.items.some(
+  (o) => o.id === offer.id,
+);
+
+console.log(`
+${TAG} Oferta lista (NO aceptada)
+  offerId     ${offer.id}
+  deliveryId  ${offer.deliveryId}
+  orderId     ${order.id}
+  destino     ${offer.dropoff.label}
+  pago        S/ ${offer.compensation.amount.toFixed(2)}
+  vence       ${offer.expiresAt}
+  OTP         ${otp}   (lo ve el comprador en su pedido)
+  visible para repartidor y repartidor2: ${seenBy2 ? 'sí' : 'NO'}
+`);
