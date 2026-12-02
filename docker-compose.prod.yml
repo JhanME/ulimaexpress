@@ -1,0 +1,54 @@
+# Override para un servidor con IP pública (p. ej. EC2). Uso:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# - Solo publica el API Gateway (3001). PostgreSQL, RabbitMQ y los servicios quedan en la red
+#   interna de Docker (los puertos publicados por Docker se saltan ufw/iptables del host).
+# - Exige secretos propios en .env: si falta alguno, `docker compose` no arranca.
+# - Desactiva el OTP estático de desarrollo (482913).
+# - NODE_ENV sigue en development a propósito: así se cargan los datos iniciales (cuentas,
+#   cafetería, productos) de esta primera versión. Las contraseñas de esas cuentas son públicas.
+# Requiere Docker Compose >= 2.24 (etiqueta !reset).
+
+x-secrets: &secrets
+  JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET en .env (openssl rand -hex 32)}
+
+services:
+  postgres:
+    ports: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD en .env}
+    restart: unless-stopped
+
+  rabbitmq:
+    ports: !reset []
+    restart: unless-stopped
+
+  user-service:
+    ports: !reset []
+    environment:
+      <<: *secrets
+    restart: unless-stopped
+
+  catalog-service:
+    ports: !reset []
+    environment:
+      <<: *secrets
+    restart: unless-stopped
+
+  order-service:
+    ports: !reset []
+    environment:
+      <<: *secrets
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?Defina PAYMENT_WEBHOOK_SECRET en .env}
+      OTP_ENCRYPTION_KEY: ${OTP_ENCRYPTION_KEY:?Defina OTP_ENCRYPTION_KEY en .env (>= 32 caracteres)}
+    restart: unless-stopped
+
+  delivery-service:
+    ports: !reset []
+    environment:
+      <<: *secrets
+      DEV_STATIC_OTP: ''
+    restart: unless-stopped
+
+  api-gateway:
+    restart: unless-stopped

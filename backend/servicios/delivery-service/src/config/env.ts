@@ -20,10 +20,14 @@ const deliveryEnvSchema = z.object({
    * SOLO DESARROLLO: OTP estático 482913 para entregas sembradas que no tienen pedido real
    * en order-service. Se ignora si el pedido existe; prohibido con NODE_ENV=production.
    */
-  DEV_STATIC_OTP: z
-    .string()
-    .regex(/^[0-9]{6}$/)
-    .optional(),
+  // Vacío equivale a no definido (así se desactiva en docker-compose.prod.yml).
+  DEV_STATIC_OTP: z.preprocess(
+    (v) => (v === '' ? undefined : v),
+    z
+      .string()
+      .regex(/^[0-9]{6}$/)
+      .optional(),
+  ),
   OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
   OFFER_EXPIRY_SWEEP_SECONDS: z.coerce.number().int().min(5).default(30),
   OFFER_TTL_MINUTES: z.coerce.number().int().positive().default(30),
