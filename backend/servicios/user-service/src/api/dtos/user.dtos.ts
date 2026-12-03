@@ -1,13 +1,40 @@
 import { z } from 'zod';
 
+/** Política de contraseña (registro y reset): 8-128 caracteres con al menos una letra y un número. */
+export const passwordPolicy = z
+  .string()
+  .min(8, 'La contraseña debe tener al menos 8 caracteres.')
+  .max(128)
+  .regex(/[A-Za-z]/, 'La contraseña debe incluir al menos una letra.')
+  .regex(/[0-9]/, 'La contraseña debe incluir al menos un número.');
+
+const emailField = z.string().trim().min(3).max(255);
+const codeField = z
+  .string()
+  .trim()
+  .regex(/^[0-9]{6}$/, 'El código tiene 6 dígitos.');
+
 export const registerSchema = z.object({
   fullName: z.string().trim().min(2).max(150),
-  email: z.string().trim().email(),
-  password: z.string().min(8).max(128),
+  // El dominio institucional lo valida el servicio (400 INVALID_INSTITUTIONAL_EMAIL).
+  email: emailField,
+  password: passwordPolicy,
 });
 
+/** Contrato canónico: correo + código. Nunca se busca una cuenta solo por el código. */
 export const verifyEmailSchema = z.object({
-  code: z.string().trim().min(6).max(64),
+  email: emailField,
+  code: codeField,
+});
+
+export const emailOnlySchema = z.object({
+  email: emailField,
+});
+
+export const resetPasswordSchema = z.object({
+  email: emailField,
+  code: codeField,
+  newPassword: passwordPolicy,
 });
 
 export const loginSchema = z.object({

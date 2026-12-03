@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { Knex } from 'knex';
 import { insertOutboxEvent } from '@ulexpress/shared';
 import {
+  CodePurpose,
   AccountStatus,
   AuditLogInput,
   CourierRoleRequest,
@@ -13,6 +14,7 @@ import {
 } from '../../domain/entities/user.entity';
 import {
   AuditRepository,
+  RateLimitRepository,
   SessionRepository,
   UserRepository,
   VerificationTokenRepository,
@@ -62,7 +64,10 @@ export class KnexUserRepository implements UserRepository {
   constructor(private readonly db: Knex) {}
 
   async findByEmail(email: string): Promise<User | null> {
-    const row = await this.db<UserRow>('users').where({ email }).first();
+    // Unicidad sin distinguir mayúsculas (índice uq_users_email_lower).
+    const row = await this.db<UserRow>('users')
+      .whereRaw('lower(email) = ?', [email.trim().toLowerCase()])
+      .first();
     return row ? mapUserRow(row) : null;
   }
 
@@ -308,38 +313,128 @@ export class KnexSessionRepository implements SessionRepository {
 export class KnexVerificationTokenRepository implements VerificationTokenRepository {
   constructor(private readonly db: Knex) {}
 
-  async create(token: Omit<VerificationToken, 'createdAt' | 'usedAt'>): Promise<void> {
-    await this.db('verification_tokens').insert({
-      id: token.id,
-      user_id: token.userId,
-      token_hash: token.tokenHash,
-      expires_at: token.expiresAt,
+  async issue(token: {
+    id: string;
+    userId: string;
+    purpose: CodePurpose;
+    tokenHash: string;
+    maxAttempts: number;
+    expiresAt: Date;
+  }): Promise<void> {
+    await this.db.transaction(async (trx) => {
+      // Un solo código vigente por usuario y propósito: el anterior deja de servir.
+      await trx('verification_tokens')
+        .where({ user_id: token.userId, purpose: token.purpose })
+        .whereNull('used_at')
+        .update({ used_at: trx.fn.now() });
+      await trx('verification_tokens').insert({
+        id: token.id,
+        user_id: token.userId,
+        purpose: token.purpose,
+        token_hash: token.tokenHash,
+        attempts: 0,
+        max_attempts: token.maxAttempts,
+        expires_at: token.expiresAt,
+      });
     });
   }
 
-  async findValidByTokenHash(tokenHash: string): Promise<VerificationToken | null> {
+  async findLatest(userId: string, purpose: CodePurpose): Promise<VerificationToken | null> {
     const row = await this.db('verification_tokens')
-      .where({ token_hash: tokenHash })
-      .whereNull('used_at')
-      .where('expires_at', '>', new Date())
+      .where({ user_id: userId, purpose })
+      .orderBy([
+        { column: 'created_at', order: 'desc' },
+        { column: 'id', order: 'desc' },
+      ])
       .first();
-
     if (!row) return null;
     return {
       id: row.id,
       userId: row.user_id,
+      purpose: row.purpose,
       tokenHash: row.token_hash,
+      attempts: Number(row.attempts),
+      maxAttempts: Number(row.max_attempts),
       expiresAt: new Date(row.expires_at),
       usedAt: row.used_at ? new Date(row.used_at) : null,
       createdAt: new Date(row.created_at),
     };
   }
 
-  async markUsedAndActivateUser(tokenId: string, userId: string): Promise<void> {
-    await this.db.transaction(async (trx) => {
-      await trx('verification_tokens').where({ id: tokenId }).update({ used_at: new Date() });
-      await trx('users').where({ id: userId }).update({ status: 'ACTIVO', updated_at: new Date() });
+  async registerFailedAttempt(tokenId: string): Promise<number | null> {
+    // Atómico: dos fallos simultáneos suman 2; al llegar al máximo el código queda consumido.
+    const rows: Array<{ attempts: number }> = await this.db('verification_tokens')
+      .where({ id: tokenId })
+      .whereNull('used_at')
+      .update({
+        attempts: this.db.raw('attempts + 1'),
+        used_at: this.db.raw('CASE WHEN attempts + 1 >= max_attempts THEN now() ELSE NULL END'),
+      })
+      .returning(['attempts']);
+    return rows[0] ? Number(rows[0].attempts) : null;
+  }
+
+  private async consume(trx: Knex.Transaction, tokenId: string, userId: string): Promise<boolean> {
+    // UPDATE condicional: de dos peticiones simultáneas con el mismo código, solo una lo consume.
+    const consumed = await trx('verification_tokens')
+      .where({ id: tokenId, user_id: userId })
+      .whereNull('used_at')
+      .where('expires_at', '>', trx.fn.now())
+      .update({ used_at: trx.fn.now() });
+    return consumed === 1;
+  }
+
+  async consumeEmailVerification(tokenId: string, userId: string): Promise<boolean> {
+    return this.db.transaction(async (trx) => {
+      if (!(await this.consume(trx, tokenId, userId))) return false;
+      await trx('users')
+        .where({ id: userId, status: 'PENDIENTE_VERIFICACION' })
+        .update({ status: 'ACTIVO', updated_at: trx.fn.now() });
+      return true;
     });
+  }
+
+  async consumePasswordReset(
+    tokenId: string,
+    userId: string,
+    newPasswordHash: string,
+  ): Promise<{ revokedSessions: number } | null> {
+    return this.db.transaction(async (trx) => {
+      if (!(await this.consume(trx, tokenId, userId))) return null;
+      await trx('users')
+        .where({ id: userId })
+        .update({ password_hash: newPasswordHash, updated_at: trx.fn.now() });
+      const revokedSessions = await trx('sessions')
+        .where({ user_id: userId })
+        .whereNull('revoked_at')
+        .update({ revoked_at: trx.fn.now() });
+      return { revokedSessions };
+    });
+  }
+}
+
+export class KnexRateLimitRepository implements RateLimitRepository {
+  constructor(private readonly db: Knex) {}
+
+  async recent(scope: string, keyHash: string, since: Date): Promise<Date[]> {
+    const rows: Array<{ created_at: Date }> = await this.db('auth_rate_limit_events')
+      .select('created_at')
+      .where({ scope, key_hash: keyHash })
+      .where('created_at', '>=', since)
+      .orderBy('created_at', 'desc');
+    return rows.map((r) => new Date(r.created_at));
+  }
+
+  async record(scope: string, keyHash: string): Promise<void> {
+    await this.db('auth_rate_limit_events').insert({ scope, key_hash: keyHash });
+  }
+
+  async clear(scope: string, keyHash: string): Promise<void> {
+    await this.db('auth_rate_limit_events').where({ scope, key_hash: keyHash }).delete();
+  }
+
+  async purgeOlderThan(date: Date): Promise<number> {
+    return this.db('auth_rate_limit_events').where('created_at', '<', date).delete();
   }
 }
 

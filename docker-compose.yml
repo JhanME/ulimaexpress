@@ -55,6 +55,15 @@ services:
       DB_SCHEMA: ${USER_DB_SCHEMA:-esquema_usuarios}
       RABBITMQ_URL: amqp://ulexpress:ulexpress_dev_pass@rabbitmq:5672
       RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-ulexpress.events}
+      # Correo de códigos (verificación / recuperación). Los valores reales van SOLO en .env.
+      # Sin SMTP_HOST el envío queda deshabilitado (registro y recuperación responden 503).
+      MAIL_TRANSPORT: ${MAIL_TRANSPORT:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     ports:
       - "${USER_SERVICE_PORT:-3002}:3002"
     depends_on:

@@ -35,6 +35,45 @@ arranca), desactiva el OTP estático de desarrollo y reinicia los contenedores s
 
 `POSTGRES_PASSWORD` solo se aplica al crear el volumen por primera vez.
 
+### Correo (Gmail SMTP) para verificación y recuperación
+
+Sin esto, el registro y la recuperación responden `503 MAIL_DELIVERY_FAILED` (las cuentas sembradas
+siguen funcionando). Detalle del flujo en `docs/autenticacion-correo.md`.
+
+1. Usar una cuenta de Gmail **dedicada** al proyecto (no personal).
+2. En esa cuenta: Gestionar tu cuenta de Google → Seguridad → activar la **verificación en 2 pasos**.
+3. Seguridad → **Contraseñas de aplicaciones** (o https://myaccount.google.com/apppasswords) →
+   crear una llamada `UL Express`. Google muestra 16 letras: copiarlas **sin espacios**.
+4. En el servidor, añadir al `.env` (solo ahí; nunca en el repositorio):
+
+   ```bash
+   cat >> .env <<'EOF'
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=587
+   SMTP_SECURE=false
+   SMTP_USER=<cuenta-dedicada>@gmail.com
+   SMTP_PASSWORD=<contraseña-de-aplicacion-sin-espacios>
+   SMTP_FROM="UL Express <cuenta-dedicada@gmail.com>"  # sustituir la cuenta
+   EOF
+   chmod 600 .env
+   ```
+
+5. Recrear user-service y comprobar la conexión (no envía correos):
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d user-service
+   docker compose logs user-service | grep -E "Mail transport|SMTP"
+   # esperado: "Mail transport: smtp" y "SMTP connection verified"
+   # "SMTP connection check failed" con reason EAUTH = contraseña de aplicación incorrecta
+   ```
+
+6. Prueba real: registrar un correo institucional propio desde la app o con
+   `curl -X POST http://localhost:3001/api/v1/auth/register -H 'content-type: application/json' -d '{"fullName":"Prueba","email":"<tu-correo>@aloe.ulima.edu.pe","password":"Prueba1234"}'`
+   y revisar la bandeja (y la carpeta de spam).
+
+EC2 bloquea la salida por el puerto 25, pero no por 587, que es el que usa Gmail. Gmail admite unos
+500 envíos al día por cuenta.
+
 ## 3. Actualizar
 
 ```bash

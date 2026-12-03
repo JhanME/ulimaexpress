@@ -19,6 +19,9 @@ export function createUserApp(params: {
   healthChecks?: DependencyCheck[];
 }): Express {
   const app = express();
+  // La IP del cliente (límite de login por IP) se toma de X-Forwarded-For solo si la petición
+  // llega desde loopback o una red privada: el API Gateway en la red de Docker.
+  app.set('trust proxy', 'loopback, uniquelocal');
   app.use(express.json({ limit: '256kb' }));
   app.use(traceMiddleware);
 

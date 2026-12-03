@@ -4,8 +4,10 @@ import { AuthService } from '../../application/services/auth.service';
 import { UserService } from '../../application/services/user.service';
 import {
   courierRoleRequestsQuerySchema,
+  emailOnlySchema,
   loginSchema,
   registerSchema,
+  resetPasswordSchema,
   setCourierRoleSchema,
   updateProfileSchema,
   updateRoleSchema,
@@ -39,8 +41,45 @@ export function createUserRoutes(params: {
     validateRequest({ body: verifyEmailSchema }),
     async (req, res, next) => {
       try {
-        const result = await authService.verifyEmail(req.body.code);
+        const result = await authService.verifyEmail(req.body);
         res.status(200).json(result);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  // Respuesta genérica (202) exista o no la cuenta; 429 con Retry-After al superar los límites.
+  router.post(
+    '/auth/verification/resend',
+    validateRequest({ body: emailOnlySchema }),
+    async (req, res, next) => {
+      try {
+        res.status(202).json(await authService.resendVerification(req.body.email));
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.post(
+    '/auth/password/forgot',
+    validateRequest({ body: emailOnlySchema }),
+    async (req, res, next) => {
+      try {
+        res.status(202).json(await authService.forgotPassword(req.body.email));
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.post(
+    '/auth/password/reset',
+    validateRequest({ body: resetPasswordSchema }),
+    async (req, res, next) => {
+      try {
+        res.status(200).json(await authService.resetPassword(req.body));
       } catch (err) {
         next(err);
       }
@@ -49,7 +88,8 @@ export function createUserRoutes(params: {
 
   router.post('/auth/login', validateRequest({ body: loginSchema }), async (req, res, next) => {
     try {
-      const result = await authService.login(req.body);
+      // req.ip respeta X-Forwarded-For solo desde redes privadas (trust proxy en app.ts).
+      const result = await authService.login(req.body, { ip: req.ip });
       res.status(200).json(result);
     } catch (err) {
       next(err);

@@ -1,12 +1,16 @@
 openapi: 3.0.3
 info:
   title: UL Express - user-service API
-  version: 1.1.0
+  version: 1.2.0
   description: >-
     Contrato oficial v1 para Usuarios y Seguridad (RF1.1-RF1.12). /api/v1 es el contrato canónico;
-    /api es un alias temporal de compatibilidad con el mock de Flutter.
+    /api es un alias temporal de compatibilidad con el Flutter actual (solo usa POST /api/auth/login).
     1.1.0: solicitud de rol COURIER idempotente (409 COURIER_ALREADY_ENABLED) y listado
     administrativo de solicitudes.
+    1.2.0: verificación por correo + código (contrato canónico; ya no se acepta solo el código),
+    reenvío del código, recuperación de contraseña, límites con 429 + Retry-After, 401
+    INVALID_CREDENTIALS genérico y 503 MAIL_DELIVERY_FAILED. El correo solo transporta códigos de
+    6 dígitos de un solo uso (15 min, 5 intentos); el JWT se entrega únicamente en la respuesta del login.
 servers:
   - url: http://localhost:3001/api/v1
     description: API Gateway local (v1)
@@ -15,7 +19,13 @@ servers:
 paths:
   /auth/register:
     post:
-      summary: Registrar estudiante con correo institucional
+      summary: Registrar estudiante con correo institucional y enviar el código de verificación
+      description: >-
+        Solo correos cuyo dominio sea exactamente ulima.edu.pe o aloe.ulima.edu.pe (se normaliza con
+        trim + minúsculas; la unicidad no distingue mayúsculas). La cuenta nace PENDIENTE_VERIFICACION
+        con el rol STUDENT únicamente: el dominio no concede COURIER, CAFETERIA_STAFF ni ADMIN.
+        El código nunca se devuelve en la respuesta. Si el correo no puede enviarse responde 503 y la
+        cuenta queda pendiente: se puede pedir otro código con /auth/verification/resend.
       security: []
       requestBody:
         required: true
@@ -26,31 +36,82 @@ paths:
               required: [fullName, email, password]
               properties:
                 fullName: { type: string, minLength: 2, maxLength: 150 }
-                email: { type: string, format: email }
-                password: { type: string, format: password, minLength: 8 }
+                email: { type: string, format: email, maxLength: 255 }
+                password: { $ref: '#/components/schemas/Password' }
+            example: { fullName: Ana Pérez, email: ana.perez@aloe.ulima.edu.pe, password: Cambiar123 }
       responses:
-        '201': { description: Cuenta registrada pendiente de verificación }
-        '400': { description: Correo no institucional o datos inválidos }
-        '409': { description: Correo ya registrado }
+        '201':
+          description: Cuenta registrada pendiente de verificación; código enviado por correo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  userId: { type: string }
+                  status: { type: string, enum: [PENDIENTE_VERIFICACION] }
+              example: { userId: usr-00000000-0000-0000-0000-000000000000, status: PENDIENTE_VERIFICACION }
+        '400': { $ref: '#/components/responses/InvalidEmailOrData' }
+        '409': { $ref: '#/components/responses/EmailAlreadyRegistered' }
+        '503': { $ref: '#/components/responses/MailDeliveryFailed' }
   /auth/verify:
     post:
-      summary: Verificar correo institucional
+      summary: Verificar el correo con correo + código
+      description: >-
+        Se valida la combinación correo normalizado + propósito EMAIL_VERIFICATION + código vigente.
+        Nunca se busca una cuenta solo por el código. Cada fallo suma un intento; al quinto el código
+        se invalida (CODE_ATTEMPTS_EXCEEDED) y hay que pedir uno nuevo. Un código usado, reemplazado o
+        vencido responde CODE_EXPIRED. Si la cuenta ya está verificada responde 409 EMAIL_ALREADY_VERIFIED.
+        Compatibilidad: el body antiguo con solo `code` se rechaza con 400 VALIDATION_ERROR (el Flutter
+        actual no consume este endpoint).
       security: []
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [code]
-              properties:
-                code: { type: string }
+            schema: { $ref: '#/components/schemas/EmailCode' }
+            example: { email: ana.perez@aloe.ulima.edu.pe, code: '000000' }
       responses:
-        '200': { description: Cuenta activada }
-        '400': { description: Código inválido o expirado }
+        '200':
+          description: Cuenta activada
+          content:
+            application/json:
+              schema: { type: object, properties: { verified: { type: boolean, enum: [true] } } }
+        '400': { $ref: '#/components/responses/InvalidCode' }
+        '409':
+          description: EMAIL_ALREADY_VERIFIED
+          content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } }
+  /auth/verification/resend:
+    post:
+      summary: Reenviar el código de verificación
+      description: >-
+        Respuesta 202 genérica exista o no la cuenta. Solo si la cuenta existe y está pendiente se
+        invalida el código anterior, se genera uno nuevo (intentos a 0) y se envía; a cuentas ya
+        verificadas no se envía nada. Límites por correo (se apliquen o no a una cuenta existente):
+        60 s entre envíos y 4 envíos por hora (el del registro + 3 reenvíos); al superarlos 429 con
+        Retry-After.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailOnly' }
+            example: { email: ana.perez@aloe.ulima.edu.pe }
+      responses:
+        '202': { $ref: '#/components/responses/GenericAccepted' }
+        '400': { $ref: '#/components/responses/InvalidEmailOrData' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/MailDeliveryFailed' }
   /auth/login:
     post:
-      summary: Iniciar sesión y obtener JWT
+      summary: Iniciar sesión y obtener el JWT (única vía de entrega del JWT)
+      description: >-
+        Correo o contraseña incorrectos (o correo inexistente) responden siempre 401
+        INVALID_CREDENTIALS con el mismo mensaje. Solo con la contraseña correcta se informa
+        ACCOUNT_NOT_VERIFIED o ACCOUNT_DISABLED (403). Límites: 5 fallos por correo y 20 por IP en
+        15 minutos; al superarlos 429 LOGIN_RATE_LIMITED con Retry-After. Crea una sesión persistente
+        identificada por el `jti` del token, revocable con /auth/logout y /auth/sessions.
+        Claims del JWT: sub, roles, fullName (lo usa delivery-service para el perfil de repartidor),
+        jti, iat y exp.
       security: []
       requestBody:
         required: true
@@ -62,10 +123,68 @@ paths:
               properties:
                 email: { type: string, format: email }
                 password: { type: string, format: password, minLength: 8 }
+            example: { email: ana.perez@aloe.ulima.edu.pe, password: Cambiar123 }
       responses:
-        '200': { description: Sesión iniciada }
-        '401': { description: Credenciales inválidas }
-        '403': { description: Cuenta deshabilitada o no verificada }
+        '200':
+          description: Sesión iniciada (formato consumido por Flutter)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResult' }
+        '400': { description: VALIDATION_ERROR, content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } } }
+        '401':
+          description: INVALID_CREDENTIALS
+          content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } }
+        '403':
+          description: ACCOUNT_NOT_VERIFIED | ACCOUNT_DISABLED (solo con la contraseña correcta)
+          content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/password/forgot:
+    post:
+      summary: Solicitar un código de recuperación de contraseña
+      description: >-
+        Respuesta 202 genérica ("Si la cuenta existe, se enviaron instrucciones.") exista o no la
+        cuenta. Si existe y está verificada se envía un código PASSWORD_RESET de 6 dígitos (15 min,
+        5 intentos, un solo uso). Límites por correo: 60 s entre solicitudes y 3 por hora (429 +
+        Retry-After).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailOnly' }
+            example: { email: ana.perez@aloe.ulima.edu.pe }
+      responses:
+        '202': { $ref: '#/components/responses/GenericAccepted' }
+        '400': { $ref: '#/components/responses/InvalidEmailOrData' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/MailDeliveryFailed' }
+  /auth/password/reset:
+    post:
+      summary: Definir una contraseña nueva con el código de recuperación
+      description: >-
+        Valida correo + propósito PASSWORD_RESET + código vigente y la política de contraseña, cambia
+        la contraseña, consume el código y revoca todas las sesiones del usuario en una transacción.
+        El código no puede reutilizarse.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code, newPassword]
+              properties:
+                email: { type: string, format: email }
+                code: { type: string, pattern: '^[0-9]{6}$' }
+                newPassword: { $ref: '#/components/schemas/Password' }
+            example: { email: ana.perez@aloe.ulima.edu.pe, code: '000000', newPassword: NuevaClave123 }
+      responses:
+        '200':
+          description: Contraseña cambiada y sesiones revocadas
+          content:
+            application/json:
+              schema: { type: object, properties: { passwordReset: { type: boolean, enum: [true] } } }
+        '400': { $ref: '#/components/responses/InvalidCode' }
   /auth/logout:
     post:
       summary: Cerrar sesión actual y revocar token
@@ -179,6 +298,76 @@ paths:
         '200': { description: Capacidad de repartidor actualizada }
         '403': { description: Sin permisos administrativos }
 components:
+  schemas:
+    ApiError:
+      type: object
+      required: [code, message, traceId]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        traceId: { type: string }
+        details: { type: object, additionalProperties: true }
+    Password:
+      type: string
+      format: password
+      minLength: 8
+      maxLength: 128
+      description: Al menos una letra y un número.
+    EmailOnly:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+    EmailCode:
+      type: object
+      required: [email, code]
+      properties:
+        email: { type: string, format: email }
+        code: { type: string, pattern: '^[0-9]{6}$' }
+    LoginResult:
+      type: object
+      required: [accessToken, tokenType, expiresIn, user]
+      properties:
+        accessToken: { type: string, description: JWT firmado (HS256) }
+        tokenType: { type: string, enum: [Bearer] }
+        expiresIn: { type: integer, description: Segundos de vigencia }
+        user:
+          type: object
+          required: [id, fullName, email, roles, courierEnabled]
+          properties:
+            id: { type: string }
+            fullName: { type: string }
+            email: { type: string }
+            roles: { type: array, items: { type: string, enum: [STUDENT, COURIER, CAFETERIA_STAFF, SUPPORT, ADMIN] } }
+            courierEnabled: { type: boolean }
+  responses:
+    InvalidEmailOrData:
+      description: INVALID_INSTITUTIONAL_EMAIL (dominio no institucional) | VALIDATION_ERROR (datos o política de contraseña)
+      content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } }
+    EmailAlreadyRegistered:
+      description: EMAIL_ALREADY_REGISTERED
+      content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } }
+    InvalidCode:
+      description: >-
+        INVALID_CODE (código incorrecto o correo sin código; suma un intento) | CODE_EXPIRED (vencido,
+        usado o reemplazado) | CODE_ATTEMPTS_EXCEEDED (quinto fallo: el código queda invalidado) |
+        VALIDATION_ERROR
+      content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } }
+    GenericAccepted:
+      description: Respuesta genérica; no revela si la cuenta existe
+      content:
+        application/json:
+          schema: { type: object, properties: { message: { type: string } } }
+    RateLimited:
+      description: >-
+        VERIFICATION_RESEND_RATE_LIMITED | PASSWORD_RESET_RATE_LIMITED | LOGIN_RATE_LIMITED.
+        details.retryAfterSeconds repite el valor de la cabecera Retry-After.
+      headers:
+        Retry-After: { schema: { type: integer }, description: Segundos de espera }
+      content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } }
+    MailDeliveryFailed:
+      description: MAIL_DELIVERY_FAILED (sin detalles del proveedor; se puede reintentar más tarde)
+      content: { application/json: { schema: { $ref: '#/components/schemas/ApiError' } } }
   securitySchemes:
     bearerAuth:
       type: http

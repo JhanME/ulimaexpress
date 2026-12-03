@@ -51,7 +51,22 @@ export class ConflictError extends AppError {
 }
 
 export class RateLimitError extends AppError {
-  constructor(message = 'Espera antes de intentar nuevamente.', code = 'OTP_ATTEMPTS_EXCEEDED') {
-    super(429, code, message);
+  /** Segundos que el cliente debe esperar; el middleware de errores lo envía como Retry-After. */
+  public readonly retryAfterSeconds?: number;
+
+  constructor(
+    message = 'Espera antes de intentar nuevamente.',
+    code = 'OTP_ATTEMPTS_EXCEEDED',
+    retryAfterSeconds?: number,
+  ) {
+    super(429, code, message, retryAfterSeconds !== undefined ? { retryAfterSeconds } : undefined);
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+/** Dependencia externa no disponible (p. ej. el servidor SMTP). Sin detalles internos. */
+export class ServiceUnavailableError extends AppError {
+  constructor(message = 'Servicio no disponible temporalmente.', code = 'SERVICE_UNAVAILABLE') {
+    super(503, code, message);
   }
 }
