@@ -176,6 +176,8 @@ services:
       - ./infra/docker/gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
       # Panel del encargado servido en /cocina/ (se monta la carpeta para que `git pull` lo actualice)
       - ./scripts/demo/encargado-web:/usr/share/nginx/cocina:ro
+      # Panel de administración en /admin/
+      - ./scripts/demo/admin-web:/usr/share/nginx/admin:ro
     depends_on:
       - user-service
       - catalog-service

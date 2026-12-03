@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Administración · UL Express</title>
+<style>
+  :root {
+    --bg: #f5f5f2; --panel: #fff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e3e3de;
+    --accent: #c2410c; --accent-ink: #fff; --ok: #15803d; --err: #b91c1c; --new: #fff7ed;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 18px; margin: 0; }
+  header .who { margin-left: auto; color: var(--muted); font-size: 14px; }
+  button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); padding: 6px 12px; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  button.ok { background: var(--ok); color: #fff; border-color: var(--ok); font-weight: 600; }
+  button.danger { color: var(--err); border-color: #fecaca; }
+  button:disabled { opacity: .55; cursor: progress; }
+  nav { display: flex; gap: 8px; padding: 16px 24px 0; }
+  nav button.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+  nav b { font-variant-numeric: tabular-nums; }
+  main { padding: 16px 24px 32px; max-width: 900px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; display: flex; align-items: center; gap: 16px; }
+  .card.fresh { background: var(--new); border-color: #fdba74; }
+  .card .info { flex: 1; min-width: 0; }
+  .card .name { font-weight: 600; }
+  .card .meta { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  .card .actions { display: flex; gap: 8px; flex-shrink: 0; }
+  .badge { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: #ecece7; color: var(--muted); }
+  .badge.APPROVED { background: #dcfce7; color: var(--ok); }
+  .badge.REJECTED { background: #fee2e2; color: var(--err); }
+  .empty { color: var(--muted); text-align: center; padding: 40px 0; }
+  .hint { color: var(--muted); font-size: 13px; margin: 0 0 14px; }
+  #login { max-width: 360px; margin: 80px auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
+  #login h2 { margin-top: 0; }
+  #login label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
+  #login input { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+  #login .primary { margin-top: 18px; width: 100%; padding: 9px 14px; }
+  .error { color: var(--err); font-size: 14px; margin-top: 10px; min-height: 1em; }
+  #toast { position: fixed; right: 20px; bottom: 20px; background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 10px; opacity: 0; transition: opacity .25s; pointer-events: none; max-width: 420px; }
+  #toast.show { opacity: 1; }
+  #toast.err { background: var(--err); }
+  @media (max-width: 640px) { .card { flex-direction: column; align-items: stretch; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>UL Express · Administración</h1>
+  <span class="who" id="who"></span>
+  <button id="logout" hidden>Salir</button>
+</header>
+
+<section id="login">
+  <h2>Administrador</h2>
+  <form id="loginForm">
+    <label for="email">Correo</label>
+    <input id="email" type="email" autocomplete="username" required>
+    <label for="password">Contraseña</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <button class="primary" type="submit">Entrar</button>
+    <div class="error" id="loginError"></div>
+  </form>
+</section>
+
+<div id="app" hidden>
+  <nav>
+    <button data-tab="PENDING" class="active">Pendientes <b id="n-PENDING">0</b></button>
+    <button data-tab="APPROVED">Aprobadas <b id="n-APPROVED">0</b></button>
+    <button data-tab="REJECTED">Rechazadas <b id="n-REJECTED">0</b></button>
+  </nav>
+  <main>
+    <p class="hint" id="hint"></p>
+    <div id="list"></div>
+  </main>
+</div>
+<div id="toast"></div>
+
+<script>
+const API = '/api/v1';
+const POLL_MS = 10000;
+const HINTS = {
+  PENDING: 'Estudiantes que pidieron ser repartidores. Al aprobar, el estudiante debe cerrar sesión y volver a entrar en la app para ver el modo repartidor.',
+  APPROVED: 'Solicitudes aprobadas. "Quitar rol" retira el modo repartidor y cierra las sesiones activas del estudiante.',
+  REJECTED: 'Solicitudes rechazadas. El estudiante puede volver a solicitarlo desde la app.',
+};
+const state = { token: sessionStorage.getItem('adm.token'), name: sessionStorage.getItem('adm.name'), tab: 'PENDING', timer: null, profiles: new Map(), seen: null, busy: new Set() };
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const when = (iso) => new Date(iso).toLocaleString('es-PE', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+function toast(msg, isErr = false) {
+  const t = $('toast'); t.textContent = msg; t.className = 'show' + (isErr ? ' err' : '');
+  clearTimeout(toast.h); toast.h = setTimeout(() => (t.className = ''), 3500);
+}
+
+async function api(method, path, body) {
+  const res = await fetch(API + path, {
+    method, headers: { 'content-type': 'application/json', ...(state.token ? { authorization: 'Bearer ' + state.token } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && state.token) { logout('La sesión expiró: vuelve a entrar.'); throw new Error('401'); }
+  if (!res.ok) throw new Error(data.message ? data.message : `HTTP ${res.status}`);
+  return data;
+}
+
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('loginError').textContent = '';
+  try {
+    const r = await api('POST', '/auth/login', { email: $('email').value.trim(), password: $('password').value });
+    if (!r.user.roles.includes('ADMIN')) throw new Error('Esta cuenta no tiene rol de administrador.');
+    state.token = r.accessToken; state.name = r.user.fullName ?? r.user.email;
+    sessionStorage.setItem('adm.token', state.token); sessionStorage.setItem('adm.name', state.name);
+    $('password').value = '';
+    start();
+  } catch (err) { $('loginError').textContent = err.message; }
+});
+
+function logout(msg) {
+  clearInterval(state.timer); sessionStorage.clear();
+  Object.assign(state, { token: null, seen: null });
+  $('app').hidden = true; $('logout').hidden = true; $('who').textContent = '';
+  $('login').hidden = false; if (msg) $('loginError').textContent = msg;
+}
+$('logout').addEventListener('click', async () => {
+  try { await api('POST', '/auth/logout'); } catch {}
+  logout();
+});
+
+document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => {
+  state.tab = b.dataset.tab;
+  document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('active', x === b));
+  refresh();
+}));
+
+function start() {
+  $('login').hidden = true; $('app').hidden = false; $('logout').hidden = false;
+  $('who').textContent = state.name;
+  refresh();
+  state.timer = setInterval(refresh, POLL_MS);
+}
+
+async function profile(userId) {
+  if (!state.profiles.has(userId)) {
+    state.profiles.set(userId, api('GET', `/users/${encodeURIComponent(userId)}`).catch(() => null));
+  }
+  return state.profiles.get(userId);
+}
+
+async function refresh() {
+  try {
+    const [pending, approved, rejected] = await Promise.all(
+      ['PENDING', 'APPROVED', 'REJECTED'].map((s) => api('GET', `/users/courier-role-requests?status=${s}`)),
+    );
+    const all = { PENDING: pending.items, APPROVED: approved.items, REJECTED: rejected.items };
+    for (const s of Object.keys(all)) $('n-' + s).textContent = all[s].length;
+
+    const ids = new Set(pending.items.map((r) => r.id));
+    const fresh = state.seen ? pending.items.filter((r) => !state.seen.has(r.id)) : [];
+    if (fresh.length) toast(fresh.length === 1 ? 'Nueva solicitud de repartidor' : `${fresh.length} solicitudes nuevas`);
+    state.seen = ids;
+    const freshIds = new Set(fresh.map((r) => r.id));
+
+    const items = all[state.tab].slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const profiles = await Promise.all(items.map((r) => profile(r.userId)));
+    $('hint').textContent = HINTS[state.tab];
+    $('list').innerHTML = items.length
+      ? items.map((r, i) => card(r, profiles[i], freshIds.has(r.id))).join('')
+      : '<div class="empty">No hay solicitudes en esta lista.</div>';
+  } catch (err) {
+    if (err.message !== '401') toast(err.message, true);
+  }
+}
+
+function card(r, p, fresh) {
+  const name = p?.fullName ?? 'Usuario';
+  const email = p?.email ?? r.userId;
+  const isCourier = p?.courierEnabled;
+  let actions = '';
+  const busy = state.busy.has(r.userId) ? 'disabled' : '';
+  if (r.status === 'PENDING') {
+    actions = `<button class="ok" data-user="${esc(r.userId)}" data-enable="true" ${busy}>Aprobar</button>
+               <button class="danger" data-user="${esc(r.userId)}" data-enable="false" data-name="${esc(name)}" ${busy}>Rechazar</button>`;
+  } else if (r.status === 'APPROVED' && isCourier) {
+    actions = `<button class="danger" data-user="${esc(r.userId)}" data-enable="false" data-name="${esc(name)}" data-revoke="1" ${busy}>Quitar rol</button>`;
+  } else {
+    actions = `<span class="badge ${esc(r.status)}">${r.status === 'APPROVED' ? 'Rol retirado' : 'Rechazada'}</span>`;
+  }
+  const resolved = r.resolvedAt ? ` · resuelta ${when(r.resolvedAt)}` : '';
+  return `<article class="card${fresh ? ' fresh' : ''}">
+    <div class="info">
+      <div class="name">${esc(name)} ${isCourier ? '<span class="badge APPROVED">Repartidor</span>' : ''}</div>
+      <div class="meta">${esc(email)}</div>
+      <div class="meta">Solicitó ${when(r.createdAt)}${resolved}</div>
+    </div>
+    <div class="actions">${actions}</div>
+  </article>`;
+}
+
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-user]');
+  if (!b) return;
+  const { user, enable, name, revoke } = b.dataset;
+  const enabled = enable === 'true';
+  if (!enabled && !confirm(revoke ? `¿Quitar el rol de repartidor a ${name}? Se cerrarán sus sesiones.` : `¿Rechazar la solicitud de ${name}?`)) return;
+  state.busy.add(user); b.closest('.actions').querySelectorAll('button').forEach((x) => (x.disabled = true));
+  try {
+    await api('PATCH', `/users/${encodeURIComponent(user)}/courier-role`, { enabled });
+    state.profiles.delete(user);
+    toast(enabled ? 'Aprobado: el estudiante debe volver a iniciar sesión en la app' : revoke ? 'Rol retirado' : 'Solicitud rechazada');
+  } catch (err) { toast(err.message, true); }
+  state.busy.delete(user);
+  refresh();
+});
+
+if (state.token) start();
+</script>
+</body>
+</html>
