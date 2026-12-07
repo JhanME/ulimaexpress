@@ -78,6 +78,15 @@ Errores transitorios observados en local:
 
 ## Evidencia en EC2
 
+**Corrida oficial: 2026-12-07 19:56 UTC, `TODAS LAS VERIFICACIONES OK`** (commit `157f4aa`;
+evidencia en el servidor: `docs/evidencia/esc18-failover-1796673400972.json`). Lease: token 4
+(principal) → 5 (respaldo) → 6 (principal). Lectura recuperada en **1,5 s**; `PATCH start` desde el
+respaldo en **4,1 s**; una sola transición a EN_CAMINO; el principal reiniciado no pudo escribir
+(`WRITE_FENCED … token=4 … lease_token=5`); la escritura por el gateway la atendió `delivery-backup`.
+
+Corrida anterior (19:53 UTC), con los mismos tiempos y una verificación del script mal planteada,
+ya corregida:
+
 Ejecutado el 2026-12-07 a las 19:53 UTC en la **EC2 compartida** (Ubuntu, `~/ulimaexpress`, commit
 `62affb7`), con `docker-compose.yml` + `docker-compose.prod.yml` y Node 22 en el host. Log en el
 servidor: `~/esc18-ec2-2026-12-07-*.log`. Evidencia en el servidor:
