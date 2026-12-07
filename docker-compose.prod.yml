@@ -50,5 +50,13 @@ services:
       DEV_STATIC_OTP: ''
     restart: unless-stopped
 
+  # ESC-18: mismos secretos que el principal; sigue sin puertos publicados.
+  delivery-service-backup:
+    ports: !reset []
+    environment:
+      <<: *secrets
+      DEV_STATIC_OTP: ''
+    restart: unless-stopped
+
   api-gateway:
     restart: unless-stopped

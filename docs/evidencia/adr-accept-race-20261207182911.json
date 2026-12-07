@@ -1,0 +1,80 @@
+{
+  "run": "20261207182911",
+  "deliveryId": "delivery-adr-20261207182911",
+  "offerId": "offer-adr-20261207182911",
+  "orderId": "order-adr-20261207182911",
+  "race": {
+    "elapsedMs": 28,
+    "courier1": {
+      "userId": "usr-courier-001",
+      "status": 200,
+      "body": {
+        "id": "delivery-adr-20261207182911",
+        "orderId": "order-adr-20261207182911",
+        "courierId": "courier-001",
+        "status": "ASIGNADO",
+        "pickup": {
+          "label": "Cafeteria Central",
+          "building": "Edificio F",
+          "latitude": -12.08473,
+          "longitude": -76.97141
+        },
+        "dropoff": {
+          "label": "Aula V-305",
+          "building": "Pabellon V",
+          "latitude": -12.08591,
+          "longitude": -76.97031
+        },
+        "assignedAt": "2026-12-07T18:29:12.179Z",
+        "updatedAt": "2026-12-07T18:29:12.179Z"
+      }
+    },
+    "courier2": {
+      "userId": "usr-courier-002",
+      "status": 409,
+      "body": {
+        "code": "OFFER_ALREADY_ASSIGNED",
+        "message": "Otro repartidor acepto esta oportunidad primero.",
+        "traceId": "8070d4a9-324e-4c8e-8063-0197e32f5279"
+      }
+    }
+  },
+  "retry": {
+    "status": 200,
+    "replayed": "true",
+    "sameBody": true
+  },
+  "postgres": {
+    "active": [
+      "delivery-adr-20261207182911|ASIGNADO|courier-001"
+    ],
+    "couriers": [
+      "courier-001|OCUPADO|delivery-adr-20261207182911",
+      "courier-002|DISPONIBLE|"
+    ],
+    "offer": [
+      "ACCEPTED|courier-001"
+    ],
+    "audit": [
+      "138|ADR_DEMO_SETUP|DELIVERY|adr-demo-script|2026-12-07 18:29:11.964368+00",
+      "139|DELIVERY_ASSIGNED|DELIVERY|usr-courier-001|2026-12-07 18:29:12.174779+00",
+      "140|DELIVERY_OFFER_ACCEPT_REJECTED|DELIVERY_OFFER|usr-courier-002|2026-12-07 18:29:12.194324+00",
+      "141|DELIVERY_OFFER_ACCEPT_REPLAYED|DELIVERY_OFFER|usr-courier-001|2026-12-07 18:29:12.200605+00",
+      "142|DELIVERY_OFFER_ACCEPT_REJECTED|DELIVERY_OFFER|usr-courier-002|2026-12-07 18:29:12.210073+00"
+    ],
+    "appendOnly": {
+      "update": "ERROR:  audit_logs es append-only: UPDATE no permitido",
+      "delete": "ERROR:  audit_logs es append-only: DELETE no permitido"
+    },
+    "outbox": [
+      "0667da34-9da8-4838-979f-a7b173b6a259|delivery.assigned|PUBLISHED|0"
+    ],
+    "idempotencyKeys": [
+      "usr-courier-001|adr-20261207182911-courier-001|offer-adr-20261207182911|200"
+    ]
+  },
+  "rabbitmq": {
+    "queue": "adr-demo.delivery-assigned",
+    "messages": 1
+  }
+}

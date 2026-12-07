@@ -27,7 +27,8 @@
     "pretest:integration": "npm run db:test:init",
     "demo:prepare-offer": "node scripts/demo/prepare-offer.mjs",
     "demo:smoke-encargado": "node scripts/demo/smoke-encargado.mjs",
-    "demo:encargado-web": "node scripts/demo/encargado-web/server.mjs"
+    "demo:encargado-web": "node scripts/demo/encargado-web/server.mjs",
+    "demo:esc18": "node scripts/demo/esc18-failover.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.22.0",

@@ -137,10 +137,20 @@ services:
     build:
       context: .
       dockerfile: backend/servicios/delivery-service/Dockerfile
+    # Etiqueta fija: delivery-service-backup reutiliza esta misma imagen (ESC-18).
+    image: ulexpress/delivery-service:local
     container_name: ulexpress-delivery-service
-    environment:
+    environment: &delivery-env
       NODE_ENV: ${NODE_ENV:-development}
       PORT: 3003
+      # ESC-18: escritor único por lease en PostgreSQL (ADR 4.4 decisión 4). El principal tiene
+      # prioridad para tomar un lease vencido; escribe y ejecuta tareas de fondo solo con el lease.
+      INSTANCE_ROLE: primary
+      INSTANCE_ID: delivery-primary
+      WRITER_PORT: 3013
+      LEASE_TTL_MS: ${DELIVERY_LEASE_TTL_MS:-6000}
+      LEASE_RENEW_MS: ${DELIVERY_LEASE_RENEW_MS:-1000}
+      STANDBY_TAKEOVER_GRACE_MS: ${DELIVERY_STANDBY_GRACE_MS:-2000}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       JWT_SECRET: ${JWT_SECRET:-dev-super-secret-change-in-production-min-32-chars}
       DB_HOST: postgres
@@ -157,6 +167,12 @@ services:
       OTP_MAX_ATTEMPTS: ${OTP_MAX_ATTEMPTS:-5}
     ports:
       - "${DELIVERY_SERVICE_PORT:-3003}:3003"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3003/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 15s
     depends_on:
       postgres:
         condition: service_healthy
@@ -166,6 +182,34 @@ services:
         condition: service_started
       order-service:
         condition: service_started
+
+  # ESC-18: respaldo pasivo (warm standby) de delivery-service en la misma máquina.
+  # Misma imagen, mismo PostgreSQL y RabbitMQ; sin puertos publicados; no ejecuta migraciones ni seeds.
+  # Sirve lecturas siempre. Escribe y ejecuta Outbox/barrido/consumidores SOLO si obtiene el lease
+  # (cuando el principal lo suelta o deja de renovarlo); el fencing token en PostgreSQL impide que
+  # el principal anterior escriba después.
+  delivery-service-backup:
+    image: ulexpress/delivery-service:local
+    pull_policy: never
+    container_name: ulexpress-delivery-service-backup
+    command: ["node", "dist/index.js"]
+    environment:
+      <<: *delivery-env
+      INSTANCE_ROLE: standby
+      INSTANCE_ID: delivery-backup
+    healthcheck:
+      # Listo = PostgreSQL y RabbitMQ arriba (/health/ready). El lease se ve en /health/writer.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3003/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    # Sin depends_on hacia delivery-service: el respaldo se arranca y reinicia de forma independiente.
 
   api-gateway:
     image: nginx:1.27-alpine
@@ -183,6 +227,7 @@ services:
       - catalog-service
       - order-service
       - delivery-service
+      - delivery-service-backup
 
 volumes:
   pgdata:

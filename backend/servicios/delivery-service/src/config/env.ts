@@ -31,6 +31,19 @@ const deliveryEnvSchema = z.object({
   OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
   OFFER_EXPIRY_SWEEP_SECONDS: z.coerce.number().int().min(5).default(30),
   OFFER_TTL_MINUTES: z.coerce.number().int().positive().default(30),
+  /**
+   * ESC-18 (redundancia pasiva, ADR 4.4 decisión 4). Solo la instancia con el lease de escritor
+   * escribe y ejecuta las tareas de fondo. `primary` toma un lease vencido de inmediato; `standby`
+   * espera además STANDBY_TAKEOVER_GRACE_MS, así el principal tiene prioridad al arrancar.
+   */
+  INSTANCE_ROLE: z.enum(['primary', 'standby']).default('primary'),
+  /** Nombre que identifica a la instancia en logs, en el lease y en X-Delivery-Instance. */
+  INSTANCE_ID: z.string().min(1).default('delivery-primary'),
+  /** Puerto que solo está abierto mientras la instancia tiene el lease (escrituras vía gateway). */
+  WRITER_PORT: z.coerce.number().int().positive().default(3013),
+  LEASE_TTL_MS: z.coerce.number().int().min(2000).default(6000),
+  LEASE_RENEW_MS: z.coerce.number().int().min(200).default(1000),
+  STANDBY_TAKEOVER_GRACE_MS: z.coerce.number().int().min(0).default(2000),
 });
 
 export type DeliveryEnv = z.infer<typeof deliveryEnvSchema>;

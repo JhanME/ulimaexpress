@@ -8,7 +8,7 @@
     "migrate": "knex --knexfile dist/infrastructure/database/knexfile.js migrate:latest",
     "seed": "knex --knexfile dist/infrastructure/database/knexfile.js seed:run",
     "test:unit": "jest --testPathIgnorePatterns=test/integration",
-    "test:integration": "jest test/integration",
+    "test:integration": "jest test/integration --runInBand",
     "test": "jest"
   },
   "dependencies": {

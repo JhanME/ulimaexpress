@@ -1,0 +1,148 @@
+{
+  "gateway": "http://localhost:3001",
+  "startedAt": "2026-12-07T19:00:10.852Z",
+  "attempts": [
+    {
+      "kind": "GET",
+      "tMs": 6,
+      "latencyMs": 8,
+      "status": 200,
+      "instance": "delivery-primary"
+    },
+    {
+      "kind": "GET",
+      "tMs": 516,
+      "latencyMs": 1018,
+      "status": 200,
+      "instance": "delivery-backup"
+    },
+    {
+      "kind": "PATCH",
+      "tMs": 1534,
+      "latencyMs": 1005,
+      "status": 502,
+      "instance": "-",
+      "error": "<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body>\r"
+    },
+    {
+      "kind": "PATCH",
+      "tMs": 3058,
+      "latencyMs": 19,
+      "status": 200,
+      "instance": "delivery-backup"
+    }
+  ],
+  "restored": {
+    "lease": {
+      "holder": "delivery-primary",
+      "token": 7,
+      "valid": true
+    },
+    "ms": 125
+  },
+  "leaseBefore": {
+    "holder": "delivery-primary",
+    "token": 5,
+    "valid": true
+  },
+  "before": {
+    "instance": "delivery-primary",
+    "body": {
+      "deliveryId": "delivery-1ebdf845-9ba8-4085-9ac8-7e91c3f3402a",
+      "status": "RECOGIDO",
+      "estimatedArrivalAt": "2026-12-07T19:06:20.366Z",
+      "courierLocation": null,
+      "events": [
+        {
+          "status": "BUSCANDO_REPARTIDOR",
+          "occurredAt": "2026-12-07T19:00:20.199Z",
+          "label": "Buscando repartidor"
+        },
+        {
+          "status": "ASIGNADO",
+          "occurredAt": "2026-12-07T19:00:20.366Z",
+          "label": "Repartidor asignado"
+        },
+        {
+          "status": "RECOGIDO",
+          "occurredAt": "2026-12-07T19:00:20.380Z",
+          "label": "Pedido recogido"
+        }
+      ]
+    }
+  },
+  "recovery": {
+    "readMs": 1534,
+    "writeMs": 3077,
+    "stopMs": 229
+  },
+  "after": {
+    "instance": "delivery-backup",
+    "body": {
+      "deliveryId": "delivery-1ebdf845-9ba8-4085-9ac8-7e91c3f3402a",
+      "status": "EN_CAMINO",
+      "estimatedArrivalAt": "2026-12-07T19:06:20.366Z",
+      "courierLocation": null,
+      "events": [
+        {
+          "status": "BUSCANDO_REPARTIDOR",
+          "occurredAt": "2026-12-07T19:00:20.199Z",
+          "label": "Buscando repartidor"
+        },
+        {
+          "status": "ASIGNADO",
+          "occurredAt": "2026-12-07T19:00:20.366Z",
+          "label": "Repartidor asignado"
+        },
+        {
+          "status": "RECOGIDO",
+          "occurredAt": "2026-12-07T19:00:20.380Z",
+          "label": "Pedido recogido"
+        },
+        {
+          "status": "EN_CAMINO",
+          "occurredAt": "2026-12-07T19:00:23.459Z",
+          "label": "Pedido en camino"
+        }
+      ]
+    },
+    "lease": {
+      "holder": "delivery-backup",
+      "token": 6,
+      "valid": true
+    }
+  },
+  "backupLog": [
+    "{\"timestamp\":\"2026-12-07T19:00:21.926Z\",\"level\":\"info\",\"service\":\"delivery-service\",\"message\":\"request served\",\"meta\":{\"instance\":\"delivery-backup\",\"role\":\"standby\",\"writer\":false,\"method\":\"GET\",\"path\":\"/deliveries/delivery-1ebdf845-9ba8-4085-9ac8-7e91c3f3402a/tracking\",\"status\":200,\"durationMs\":12,\"traceId\":\"0a346203-4de5-4744-aa94-46e48f94587a\"}}",
+    "{\"timestamp\":\"2026-12-07T19:00:22.944Z\",\"level\":\"info\",\"service\":\"delivery-service\",\"message\":\"request served\",\"meta\":{\"instance\":\"delivery-backup\",\"role\":\"standby\",\"writer\":false,\"method\":\"GET\",\"path\":\"/deliveries/delivery-1ebdf845-9ba8-4085-9ac8-7e91c3f3402a\",\"status\":200,\"durationMs\":7,\"traceId\":\"473dc2bb-f31d-4b71-a6cb-1034bf4a5c8f\"}}",
+    "{\"timestamp\":\"2026-12-07T19:00:23.110Z\",\"level\":\"info\",\"service\":\"delivery-service\",\"message\":\"Writer lease acquired\",\"meta\":{\"instance\":\"delivery-backup\",\"fencingToken\":\"6\"}}",
+    "{\"timestamp\":\"2026-12-07T19:00:23.114Z\",\"level\":\"info\",\"service\":\"delivery-service\",\"message\":\"Background tasks started (writer)\",\"meta\":{\"instance\":\"delivery-backup\"}}",
+    "{\"timestamp\":\"2026-12-07T19:00:23.114Z\",\"level\":\"info\",\"service\":\"delivery-service\",\"message\":\"Writer port open\",\"meta\":{\"port\":3013,\"instance\":\"delivery-backup\"}}",
+    "{\"timestamp\":\"2026-12-07T19:00:23.469Z\",\"level\":\"info\",\"service\":\"delivery-service\",\"message\":\"request served\",\"meta\":{\"instance\":\"delivery-backup\",\"role\":\"standby\",\"writer\":true,\"method\":\"PATCH\",\"path\":\"/deliveries/delivery-1ebdf845-9ba8-4085-9ac8-7e91c3f3402a/start\",\"status\":200,\"durationMs\":16,\"traceId\":\"9a7bb75d-0abb-49b1-a3a3-0bd3b34d5fa6\"}}",
+    "{\"timestamp\":\"2026-12-07T19:00:23.475Z\",\"level\":\"info\",\"service\":\"delivery-service\",\"message\":\"request served\",\"meta\":{\"instance\":\"delivery-backup\",\"role\":\"standby\",\"writer\":true,\"method\":\"GET\",\"path\":\"/deliveries/delivery-1ebdf845-9ba8-4085-9ac8-7e91c3f3402a/tracking\",\"status\":200,\"durationMs\":3,\"traceId\":\"43dae1d6-bf19-4cc4-888a-4798b624a05c\"}}"
+  ],
+  "gatewayLog": [
+    "2026-12-07T19:00:20+00:00 PATCH /api/v1/deliveries/delivery-1ebdf845-9ba8-4085-9ac8-7e91c3f3402a/pickup status=200 instance=delivery-primary upstream=172.19.0.4:3013, 172.19.0.8:3013 upstream_status=502, 200 rt=0.008",
+    "2026-12-07T19:00:20+00:00 GET /api/v1/deliveries/delivery-1ebdf845-9ba8-4085-9ac8-7e91c3f3402a/tracking status=200 instance=delivery-primary upstream=172.19.0.8:3003 upstream_status=200 rt=0.006",
+    "2026-12-07T19:00:20+00:00 GET /api/v1/deliveries/delivery-1ebdf845-9ba8-4085-9ac8-7e91c3f3402a/tracking status=200 instance=delivery-primary upstream=172.19.0.8:3003 upstream_status=200 rt=0.006",
+    "2026-12-07T19:00:21+00:00 GET /api/v1/deliveries/delivery-1ebdf845-9ba8-4085-9ac8-7e91c3f3402a/tracking status=200 instance=delivery-backup upstream=172.19.0.8:3003, 172.19.0.4:3003 upstream_status=504, 200 rt=1.014",
+    "2026-12-07T19:00:22+00:00 PATCH /api/v1/deliveries/delivery-1ebdf845-9ba8-4085-9ac8-7e91c3f3402a/start status=502 instance=- upstream=172.19.0.8:3013, 172.19.0.4:3013 upstream_status=504, 502 rt=1.001",
+    "2026-12-07T19:00:22+00:00 GET /api/v1/deliveries/delivery-1ebdf845-9ba8-4085-9ac8-7e91c3f3402a status=200 instance=delivery-backup upstream=172.19.0.4:3003 upstream_status=200 rt=0.009",
+    "2026-12-07T19:00:23+00:00 PATCH /api/v1/deliveries/delivery-1ebdf845-9ba8-4085-9ac8-7e91c3f3402a/start status=200 instance=delivery-backup upstream=172.19.0.4:3013 upstream_status=200 rt=0.017",
+    "2026-12-07T19:00:23+00:00 GET /api/v1/deliveries/delivery-1ebdf845-9ba8-4085-9ac8-7e91c3f3402a/tracking status=200 instance=delivery-backup upstream=172.19.0.4:3003 upstream_status=200 rt=0.004"
+  ],
+  "primaryReturned": {
+    "writer": {
+      "writer": false,
+      "raw": "wget: server returned error: HTTP/1.1 503 Service Unavailable"
+    },
+    "lease": {
+      "holder": "delivery-backup",
+      "token": 6,
+      "valid": true
+    },
+    "directWrite": "wget: server returned error: HTTP/1.1 503 Service Unavailable",
+    "fenced": "ERROR:  WRITE_FENCED instance=delivery-primary token=5 lease_holder=delivery-backup lease_token=6\nCONTEXT:  PL/pgSQL function enforce_write_fence() line 16 at RAISE\n",
+    "gatewayWrite": "delivery-backup"
+  }
+}

@@ -22,6 +22,7 @@ import {
   DeliveryRepository,
   OfferRepository,
 } from '../../domain/ports/repositories';
+import { plainWriteTx, WriteTx } from '../lease/writer-lease';
 
 const ACCEPT_OFFER_SCOPE = 'delivery-offer.accept';
 
@@ -64,7 +65,10 @@ function mapDeliveryRow(row: Record<string, unknown>): Delivery {
 }
 
 export class KnexCourierRepository implements CourierRepository {
-  constructor(private readonly db: Knex) {}
+  constructor(
+    private readonly db: Knex,
+    private readonly tx: WriteTx = plainWriteTx(db),
+  ) {}
 
   async findByUserId(userId: string): Promise<CourierProfile | null> {
     const row = await this.db('couriers').where({ user_id: userId }).first();
@@ -76,18 +80,20 @@ export class KnexCourierRepository implements CourierRepository {
     if (existing) return existing;
 
     const id = `courier-${crypto.randomUUID()}`;
-    const [inserted] = await this.db('couriers')
-      .insert({
-        id,
-        user_id: userId,
-        full_name: fullName,
-        enabled: true,
-        availability: 'NO_DISPONIBLE',
-        location_consent: false,
-      })
-      .onConflict('user_id')
-      .merge({ updated_at: new Date() })
-      .returning('*');
+    const [inserted] = await this.tx((trx) =>
+      trx('couriers')
+        .insert({
+          id,
+          user_id: userId,
+          full_name: fullName,
+          enabled: true,
+          availability: 'NO_DISPONIBLE',
+          location_consent: false,
+        })
+        .onConflict('user_id')
+        .merge({ updated_at: new Date() })
+        .returning('*'),
+    );
 
     return mapCourierRow(inserted);
   }
@@ -97,35 +103,39 @@ export class KnexCourierRepository implements CourierRepository {
     availability: AvailabilityStatus,
     locationConsent: boolean,
   ): Promise<CourierProfile> {
-    const [updated] = await this.db('couriers')
-      .where({ id: courierId })
-      .update({
-        availability,
-        location_consent: locationConsent,
-        updated_at: new Date(),
-      })
-      .returning('*');
+    const [updated] = await this.tx((trx) =>
+      trx('couriers')
+        .where({ id: courierId })
+        .update({
+          availability,
+          location_consent: locationConsent,
+          updated_at: new Date(),
+        })
+        .returning('*'),
+    );
     return mapCourierRow(updated);
   }
 
   async saveLocation(courierId: string, location: GeoPoint): Promise<void> {
-    await this.db('courier_locations')
-      .insert({
-        courier_id: courierId,
-        latitude: location.latitude,
-        longitude: location.longitude,
-        accuracy_meters: location.accuracyMeters ?? null,
-        captured_at: new Date(location.capturedAt),
-        updated_at: new Date(),
-      })
-      .onConflict('courier_id')
-      .merge({
-        latitude: location.latitude,
-        longitude: location.longitude,
-        accuracy_meters: location.accuracyMeters ?? null,
-        captured_at: new Date(location.capturedAt),
-        updated_at: new Date(),
-      });
+    await this.tx((trx) =>
+      trx('courier_locations')
+        .insert({
+          courier_id: courierId,
+          latitude: location.latitude,
+          longitude: location.longitude,
+          accuracy_meters: location.accuracyMeters ?? null,
+          captured_at: new Date(location.capturedAt),
+          updated_at: new Date(),
+        })
+        .onConflict('courier_id')
+        .merge({
+          latitude: location.latitude,
+          longitude: location.longitude,
+          accuracy_meters: location.accuracyMeters ?? null,
+          captured_at: new Date(location.capturedAt),
+          updated_at: new Date(),
+        }),
+    );
   }
 
   async getLatestLocation(courierId: string): Promise<GeoPoint | null> {
@@ -141,7 +151,10 @@ export class KnexCourierRepository implements CourierRepository {
 }
 
 export class KnexOfferRepository implements OfferRepository {
-  constructor(private readonly db: Knex) {}
+  constructor(
+    private readonly db: Knex,
+    private readonly tx: WriteTx = plainWriteTx(db),
+  ) {}
 
   async listForCourier(courierId: string, status: OfferStatus): Promise<DeliveryOffer[]> {
     const now = new Date();
@@ -214,7 +227,7 @@ export class KnexOfferRepository implements OfferRepository {
   }
 
   async expireOverdue(now: Date): Promise<string[]> {
-    return this.db.transaction(async (trx) => {
+    return this.tx(async (trx) => {
       // UPDATE condicional: una oferta aceptada en paralelo (lock de fila en accept) ya no está
       // PENDING cuando PostgreSQL reevalúa el WHERE, así que no se expira.
       const expired: Array<{ id: string; delivery_id: string; order_id: string }> = await trx(
@@ -255,19 +268,19 @@ export class KnexOfferRepository implements OfferRepository {
     idempotencyKey?: string;
   }): Promise<AcceptOfferResult> {
     try {
-      return await this.db.transaction((trx) => this.acceptInTransaction(trx, params));
+      return await this.tx((trx) => this.acceptInTransaction(trx, params));
     } catch (err) {
       if (err instanceof ConflictError) {
         // Auditoría del intento rechazado (fuera de la transacción revertida).
-        await this.db('audit_logs')
-          .insert({
+        await this.tx((trx) =>
+          trx('audit_logs').insert({
             actor_id: params.actorUserId,
             entity_type: 'DELIVERY_OFFER',
             entity_id: params.offerId,
             action: 'DELIVERY_OFFER_ACCEPT_REJECTED',
             metadata: JSON.stringify({ courierId: params.courierId, code: err.code }),
-          })
-          .catch(() => undefined);
+          }),
+        ).catch(() => undefined);
       }
       throw err;
     }
@@ -432,7 +445,7 @@ export class KnexOfferRepository implements OfferRepository {
   }
 
   async rejectOffer(offerId: string, courierId: string, actorUserId: string): Promise<void> {
-    await this.db.transaction(async (trx) => {
+    await this.tx(async (trx) => {
       const offer = await trx('delivery_offers').where({ id: offerId }).forUpdate().first();
       if (!offer) {
         throw new NotFoundError('No se encontro la oportunidad de entrega.');
@@ -463,7 +476,10 @@ export class KnexOfferRepository implements OfferRepository {
 }
 
 export class KnexDeliveryRepository implements DeliveryRepository {
-  constructor(private readonly db: Knex) {}
+  constructor(
+    private readonly db: Knex,
+    private readonly tx: WriteTx = plainWriteTx(db),
+  ) {}
 
   async findById(deliveryId: string): Promise<Delivery | null> {
     const row = await this.db('deliveries').where({ id: deliveryId }).first();
@@ -490,7 +506,7 @@ export class KnexDeliveryRepository implements DeliveryRepository {
     toStatus: Delivery['status'];
     eventLabel: string;
   }): Promise<Delivery> {
-    return this.db.transaction(async (trx) => {
+    return this.tx(async (trx) => {
       const now = new Date();
       const updated = await trx('deliveries')
         .where({
@@ -533,10 +549,12 @@ export class KnexDeliveryRepository implements DeliveryRepository {
   }
 
   async incrementOtpAttempts(deliveryId: string): Promise<number> {
-    const [updated] = await this.db('deliveries')
-      .where({ id: deliveryId })
-      .increment('otp_failed_attempts', 1)
-      .returning('otp_failed_attempts');
+    const [updated] = await this.tx((trx) =>
+      trx('deliveries')
+        .where({ id: deliveryId })
+        .increment('otp_failed_attempts', 1)
+        .returning('otp_failed_attempts'),
+    );
     return Number(updated?.otp_failed_attempts ?? 0);
   }
 
@@ -545,7 +563,7 @@ export class KnexDeliveryRepository implements DeliveryRepository {
     courierId: string;
     actorUserId: string;
   }): Promise<Delivery> {
-    return this.db.transaction(async (trx) => {
+    return this.tx(async (trx) => {
       const now = new Date();
       const updated = await trx('deliveries')
         .where({
@@ -611,7 +629,7 @@ export class KnexDeliveryRepository implements DeliveryRepository {
     reason: AbandonmentReason;
     notes?: string;
   }): Promise<void> {
-    await this.db.transaction(async (trx) => {
+    await this.tx(async (trx) => {
       const now = new Date();
       const updated = await trx('deliveries')
         .where({
@@ -679,7 +697,7 @@ export class KnexDeliveryRepository implements DeliveryRepository {
     description: string;
     evidenceUrls?: string[];
   }) {
-    return this.db.transaction(async (trx) => {
+    return this.tx(async (trx) => {
       const now = new Date();
       const updated = await trx('deliveries')
         .where({ id: params.deliveryId, courier_id: params.courierId })
@@ -740,10 +758,13 @@ export class KnexDeliveryRepository implements DeliveryRepository {
 }
 
 export class KnexDeliveryRequestRepository implements DeliveryRequestRepository {
-  constructor(private readonly db: Knex) {}
+  constructor(
+    private readonly db: Knex,
+    private readonly tx: WriteTx = plainWriteTx(db),
+  ) {}
 
   async createFromOrderEvent(eventId: string, r: DeliveryRequest, offerTtlMinutes: number) {
-    return this.db.transaction(async (trx) => {
+    return this.tx(async (trx) => {
       // Deduplicación por eventId (consumidor idempotente) en la misma transacción.
       const inserted = await trx('inbox_events')
         .insert({ event_id: eventId, event_type: 'order.ready_for_delivery' })
@@ -804,14 +825,17 @@ export class KnexDeliveryRequestRepository implements DeliveryRequestRepository 
 }
 
 export class KnexCourierRoleSyncRepository implements CourierRoleSyncRepository {
-  constructor(private readonly db: Knex) {}
+  constructor(
+    private readonly db: Knex,
+    private readonly tx: WriteTx = plainWriteTx(db),
+  ) {}
 
   async applyCourierRoleUpdate(
     eventId: string,
     userId: string,
     courierEnabled: boolean,
   ): Promise<boolean> {
-    return this.db.transaction(async (trx) => {
+    return this.tx(async (trx) => {
       const inserted = await trx('inbox_events')
         .insert({ event_id: eventId, event_type: 'user.courier_role_updated' })
         .onConflict('event_id')

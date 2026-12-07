@@ -29,6 +29,26 @@ export function createDeliveryKnexConfig(env: DeliveryEnv): Knex.Config {
   };
 }
 
-export function createDeliveryDb(env: DeliveryEnv): Knex {
-  return knex(createDeliveryKnexConfig(env));
+/**
+ * `fencedInstanceId`: las conexiones de la app se identifican en PostgreSQL para que el trigger
+ * `enforce_write_fence` exija el fencing token en cada escritura (ESC-18). Las migraciones y las
+ * pruebas no lo pasan.
+ */
+export function createDeliveryDb(env: DeliveryEnv, opts: { fencedInstanceId?: string } = {}): Knex {
+  const config = createDeliveryKnexConfig(env);
+  const instanceId = opts.fencedInstanceId;
+  if (instanceId) {
+    config.pool = {
+      ...config.pool,
+      afterCreate: (
+        conn: { query: (sql: string, params: unknown[], cb: (err: Error | null) => void) => void },
+        done: (err: Error | null, conn: unknown) => void,
+      ) => {
+        conn.query("SELECT set_config('ulexpress.instance_id', $1, false)", [instanceId], (err) =>
+          done(err, conn),
+        );
+      },
+    };
+  }
+  return knex(config);
 }

@@ -82,6 +82,14 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 docker compose restart api-gateway             # nginx vuelve a resolver los contenedores
 ```
 
+### Respaldo de delivery-service (ESC-18)
+
+`docker compose ps` muestra además `ulexpress-delivery-service-backup`. Solo escribe la instancia que
+tiene el lease en PostgreSQL. Tras `up -d`, comprobar que sea el principal:
+`docker exec ulexpress-delivery-service wget -qO- http://127.0.0.1:3003/health/writer` (`"writer":true`).
+Si responde 503, ejecutar `docker restart ulexpress-delivery-service-backup`. Demo, comandos y
+alcance en `docs/esc18-disponibilidad-reparto.md`.
+
 ## 4. Clientes
 
 | Cliente | Configuración |

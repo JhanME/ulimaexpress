@@ -10,7 +10,20 @@ async function run() {
   try {
     await db.migrate.latest();
     if (env.NODE_ENV !== 'production') {
-      await db.seed.run();
+      // ESC-18: si otra instancia tiene el lease de escritor vigente, esta no siembra datos (los
+      // seeds no pasan por el fencing token).
+      const lease = await db('service_leases')
+        .where({ name: 'delivery-writer' })
+        .whereNot({ holder: env.INSTANCE_ID })
+        .where('expires_at', '>', db.fn.now())
+        .first();
+      if (lease) {
+        logger.info('Seeds skipped: another instance holds the writer lease', {
+          holder: lease.holder,
+        });
+      } else {
+        await db.seed.run();
+      }
     }
     logger.info('Delivery migrations completed');
   } finally {

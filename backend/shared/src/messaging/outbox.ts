@@ -53,6 +53,13 @@ export class OutboxDispatcher {
     private readonly rabbit: RabbitMqClient,
     private readonly logger: Logger,
     private readonly intervalMs = 2000,
+    /**
+     * Transacción para marcar eventos. delivery-service la usa con fencing (ESC-18): si la instancia
+     * perdió el lease, el evento queda PENDING y lo publica el nuevo dueño; el duplicado eventual
+     * lo absorbe la deduplicación por eventId de los consumidores (inbox).
+     */
+    private readonly writeTx: <T>(fn: (trx: Knex.Transaction) => Promise<T>) => Promise<T> = (fn) =>
+      this.db.transaction(fn),
   ) {}
 
   start(): void {
@@ -89,18 +96,22 @@ export class OutboxDispatcher {
               : (row.payload as EventEnvelope);
 
           await this.rabbit.publish(row.event_type, envelope);
-          await this.db('outbox_events').where({ id: row.id }).update({
-            status: 'PUBLISHED',
-            published_at: new Date(),
-          });
+          await this.writeTx((trx) =>
+            trx('outbox_events').where({ id: row.id }).update({
+              status: 'PUBLISHED',
+              published_at: new Date(),
+            }),
+          );
           publishedCount += 1;
         } catch (err) {
-          await this.db('outbox_events')
-            .where({ id: row.id })
-            .increment('attempts', 1)
-            .update({
-              last_error: err instanceof Error ? err.message : 'Unknown publish error',
-            });
+          await this.writeTx((trx) =>
+            trx('outbox_events')
+              .where({ id: row.id })
+              .increment('attempts', 1)
+              .update({
+                last_error: err instanceof Error ? err.message : 'Unknown publish error',
+              }),
+          ).catch(() => undefined);
           this.logger.warn('Outbox publish failed; will retry', { eventId: row.id });
         }
       }
