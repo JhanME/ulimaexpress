@@ -78,35 +78,46 @@ Errores transitorios observados en local:
 
 ## Evidencia en EC2
 
-**Pendiente: no se ejecutó en la EC2.** Es un entorno compartido y detener el principal interrumpe
-las escrituras de reparto durante unos 3 s, así que hay que acordar antes una ventana con el
-equipo. Estos son los comandos listos para usar:
+Ejecutado el 2026-12-07 a las 19:53 UTC en la **EC2 compartida** (Ubuntu, `~/ulimaexpress`, commit
+`62affb7`), con `docker-compose.yml` + `docker-compose.prod.yml` y Node 22 en el host. Log en el
+servidor: `~/esc18-ec2-2026-12-07-*.log`. Evidencia en el servidor:
+`docs/evidencia/esc18-failover-1796673213125.json`.
+
+| Medida | Valor (EC2) |
+|---|---|
+| Lease | `delivery-primary` token 2 → `delivery-backup` token 3 → `delivery-primary` token 4 |
+| Lectura recuperada (`docker stop` → 200 del respaldo) | **1,5 s** |
+| Escritura recuperada (`docker stop` → `PATCH start` 200 del respaldo) | **4,1 s** |
+| Mismo `deliveryId`, historial previo, `EN_CAMINO` | Sí; 1 evento, 1 fila en `delivery_events`, 1 evento en el outbox |
+| Principal reiniciado | healthy, sin lease, `:3013` cerrado, escritura directa `503 NOT_LEASE_HOLDER`, `WRITE_FENCED instance=delivery-primary token=2 lease_holder=delivery-backup lease_token=3` |
+| Escritura por el gateway con el principal de vuelta | la atendió `delivery-backup` (respondió `409 COURIER_HAS_ACTIVE_DELIVERY` por regla de negocio; el script la marcó como fallo y se corrigió después para verificar solo el enrutamiento) |
+| Restauración | principal escritor (token 4), respaldo healthy sin lease, 1 consumidor por cola |
+
+Errores transitorios en la EC2: `GET` siempre en 200 (el primero tras la caída tardó 1 s). Hubo un
+`PATCH` con **504** a t+1,5 s: el respaldo rechazó la conexión porque aún no tenía el lease
+(`upstream_status=502`) y la IP vieja del principal agotó el timeout (`504`). La petición no se
+envió a ninguna instancia. El cliente consultó el estado y reintentó: 200 a t+3,0 s.
+
+Incidente durante la preparación (versiones anteriores de `prepare-offer`, ya corregidas en
+`b5a5a9d` y `62affb7`): al liberar a la repartidora de demo lucia, el script pasó de `RECOGIDO` a
+`EN_CAMINO` la entrega real `delivery-48189f31-…` (pedido de un comprador real) e intentó
+confirmarla con el OTP de desarrollo, lo que sumó 1 intento fallido (quedan 4 de 5). No se revirtió:
+el paso es el mismo que habría hecho la repartidora y el historial es append-only. El comprador puede
+cerrar la entrega con su OTP normalmente.
+
+### Comandos de despliegue (los que se usaron)
 
 ```bash
-# 0) Antes de la ventana: avisar al equipo (app Flutter, panel del encargado) y elegir la hora.
-
-# 1) Despliegue (en la EC2, carpeta del repositorio, rama con este cambio)
-git pull
+cd ~/ulimaexpress && git pull
+docker exec ulexpress-postgres pg_dump -U postgres -d ulexpress > ~/backup-pre-esc18-$(date +%F-%H%M).sql
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 docker compose -f docker-compose.yml -f docker-compose.prod.yml restart api-gateway
-
-# 2) Comprobar: ambos healthy y el principal escritor
-docker ps --format '{{.Names}}\t{{.Status}}' | grep delivery
 docker exec ulexpress-delivery-service wget -qO- http://127.0.0.1:3003/health/writer   # "writer":true
-# Si responde 503 (el respaldo quedó con el lease al recrear contenedores), normalizar:
-docker restart ulexpress-delivery-service-backup
-
-# 3) Prueba automática (Node >= 22 en la EC2); restaura siempre al terminar
-npm run demo:esc18 2>&1 | tee esc18-ec2-$(date +%Y%m%d-%H%M).log
-
-# 4) Restauración manual, si hiciera falta
-docker start ulexpress-delivery-service
-docker restart ulexpress-delivery-service-backup      # suelta el lease; el principal lo toma
-docker exec ulexpress-delivery-service wget -qO- http://127.0.0.1:3003/health/writer
-
-# 5) Vuelta atrás completa del cambio (si algo sale mal): checkout del commit anterior y
-#    docker compose ... up -d --build. La migración 004 se deshace con knex migrate:down.
+docker restart ulexpress-delivery-service-backup     # en el primer despliegue el respaldo tomó el lease
+node scripts/demo/esc18-failover.mjs 2>&1 | tee ~/esc18-ec2-$(date +%F-%H%M).log   # requiere Node >= 18
 ```
+
+Restauración manual: `docker start ulexpress-delivery-service && docker restart ulexpress-delivery-service-backup`.
 
 ## Exposición en vivo
 

@@ -240,7 +240,9 @@ try {
   }
   check(`PostgreSQL rechaza una escritura con el token anterior del principal (${l0.token})`, fenced.includes('WRITE_FENCED'), fenced.split('\n').find((l) => l.includes('WRITE_FENCED'))?.trim());
   const gwWrite = await http('PATCH', '/couriers/me/availability', { token: courier2.accessToken, body: { availability: 'DISPONIBLE', locationConsent: true } });
-  check('escritura por el gateway la atiende el respaldo (escritor)', gwWrite.status === 200 && gwWrite.headers['x-delivery-instance'] === 'delivery-backup', `${gwWrite.status} ${gwWrite.headers['x-delivery-instance']}`);
+  // Se verifica el enrutamiento, no la regla de negocio: si la repartidora tiene una entrega activa
+  // el servicio responde 409 COURIER_HAS_ACTIVE_DELIVERY, igualmente desde el escritor.
+  check('escritura por el gateway la atiende el respaldo (escritor)', gwWrite.status < 500 && gwWrite.headers['x-delivery-instance'] === 'delivery-backup', `${gwWrite.status} ${gwWrite.body?.code ?? ''} ${gwWrite.headers['x-delivery-instance']}`);
   evidence.primaryReturned = { writer: pw, lease: l2, directWrite: direct.out, fenced, gatewayWrite: gwWrite.headers['x-delivery-instance'] };
 } catch (err) {
   check('la prueba terminó sin excepciones', false, err instanceof Error ? err.message : String(err));
