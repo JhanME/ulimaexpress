@@ -65,20 +65,20 @@ for (const c of couriers) {
       log('  -> abandonada (vuelve a BUSCANDO_REPARTIDOR)');
     } else if (d.status === 'RECOGIDO' || d.status === 'EN_CAMINO') {
       // El OTP real solo lo ve el comprador del pedido. Se intenta con el comprador de demo y con
-      // el propio repartidor (pedidos hechos por él mismo). Pedido inexistente (entrega sembrada):
-      // OTP de desarrollo. Pedido de otro comprador: NO se toca la entrega y se omite al repartidor.
+      // el propio repartidor (pedidos hechos por él mismo). order-service responde 404 también a
+      // quien NO es el comprador, así que un 404 no prueba que el pedido no exista: el OTP de
+      // desarrollo solo se usa con entregas sembradas (orderId que no es de order-service, `ord-…`).
+      // Cualquier otro caso sin OTP: NO se toca la entrega y se omite al repartidor.
       // El OTP se obtiene ANTES de cualquier transición.
       let code = null;
-      let missing = 0;
       for (const who of [B, T]) {
         const order = await http('GET', `/orders/${d.orderId}`, who);
         if (order.status === 200 && order.body.deliveryCode) {
           code = order.body.deliveryCode;
           break;
         }
-        if (order.status === 404) missing += 1;
       }
-      if (!code && missing === 2) code = DEV_STATIC_OTP;
+      if (!code && !String(d.orderId).startsWith('ord-')) code = DEV_STATIC_OTP;
       if (!code) {
         log(`  -> OMITIDO: el pedido ${d.orderId} es de otro comprador y no tenemos su OTP;`);
         log('     la entrega no se modifica. Complétela desde la app del comprador/repartidor.');
