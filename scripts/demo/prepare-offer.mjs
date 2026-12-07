@@ -45,6 +45,7 @@ const couriers = [
 
 // 1-2. Liberar y dejar DISPONIBLE
 console.log('1. Repartidores');
+const skipped = [];
 for (const c of couriers) {
   const T = { token: c.token };
   const me = must(await http('GET', '/couriers/me', T), `perfil ${c.name}`);
@@ -63,9 +64,28 @@ for (const c of couriers) {
       );
       log('  -> abandonada (vuelve a BUSCANDO_REPARTIDOR)');
     } else if (d.status === 'RECOGIDO' || d.status === 'EN_CAMINO') {
+      // El OTP real solo lo ve el comprador del pedido. Se intenta con el comprador de demo y con
+      // el propio repartidor (pedidos hechos por él mismo). Pedido inexistente (entrega sembrada):
+      // OTP de desarrollo. Pedido de otro comprador: NO se toca la entrega y se omite al repartidor.
+      // El OTP se obtiene ANTES de cualquier transición.
+      let code = null;
+      let missing = 0;
+      for (const who of [B, T]) {
+        const order = await http('GET', `/orders/${d.orderId}`, who);
+        if (order.status === 200 && order.body.deliveryCode) {
+          code = order.body.deliveryCode;
+          break;
+        }
+        if (order.status === 404) missing += 1;
+      }
+      if (!code && missing === 2) code = DEV_STATIC_OTP;
+      if (!code) {
+        log(`  -> OMITIDO: el pedido ${d.orderId} es de otro comprador y no tenemos su OTP;`);
+        log('     la entrega no se modifica. Complétela desde la app del comprador/repartidor.');
+        skipped.push(c.name);
+        continue;
+      }
       if (d.status === 'RECOGIDO') must(await http('PATCH', `/deliveries/${id}/start`, T), 'start');
-      const order = await http('GET', `/orders/${d.orderId}`, B);
-      const code = order.status === 200 && order.body.deliveryCode ? order.body.deliveryCode : DEV_STATIC_OTP;
       must(await http('POST', `/deliveries/${id}/confirmation`, { ...T, body: { code } }), 'confirmación');
       log(`  -> completada con ${code === DEV_STATIC_OTP ? 'OTP de desarrollo (entrega sembrada)' : 'el OTP real del pedido'}`);
     } else {
@@ -80,6 +100,9 @@ for (const c of couriers) {
     'disponibilidad',
   );
   log(`${c.name}: ${av.availability}`);
+}
+if (skipped.length === couriers.length) {
+  throw new Error(`Ningún repartidor de demo quedó libre (${skipped.join(', ')}). Resuelva sus entregas activas.`);
 }
 
 // 3. Bandeja limpia: rechazar (por repartidor) ofertas PENDING antiguas
