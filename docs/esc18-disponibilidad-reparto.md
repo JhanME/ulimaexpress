@@ -159,6 +159,39 @@ Comandos sueltos:
 > lo intenta, PostgreSQL rechaza su token 5. Así nunca hay dos escritores. Al final, el respaldo
 > suelta el lease y el principal vuelve a escribir."
 
+## Demostración con el celular: `scripts/demo/esc18-flutter.mjs`
+
+La misma prueba, pero el `PATCH start` lo hace el repartidor en la app Flutter («Iniciar traslado»)
+por la URL pública, y la app muestra `X-Delivery-Instance`. El log del gateway registra la IP del
+cliente (`client=`) y la hora en ms (`t=`), y con eso se demuestra que las lecturas y la escritura
+vinieron del celular por la IP pública.
+
+```bash
+cd ~/ulimaexpress
+export PUBLIC_URL=http://18.220.121.36:3001
+node scripts/demo/esc18-flutter.mjs preparar   # RECOGIDO, lease en el principal, cabecera por localhost y por la IP pública
+node scripts/demo/esc18-flutter.mjs caer       # docker stop SOLO del principal; mide la lectura desde el respaldo
+#   -> en el celular: aparece delivery-backup; pulsar «Iniciar traslado»
+node scripts/demo/esc18-flutter.mjs cerrar     # 1 EN_CAMINO (API, delivery_events, outbox), tiempos, restaura y guarda evidencia
+node scripts/demo/esc18-flutter.mjs restaurar  # emergencia: docker start del principal + restart del respaldo
+node scripts/demo/esc18-flutter.mjs estado     # lease, instancias y cabecera actual de la entrega
+```
+
+`caer` no detiene nada si la entrega no está en `RECOGIDO` desde `delivery-primary` o si el
+principal no tiene el lease. `cerrar` espera hasta 120 s a que la entrega pase a `EN_CAMINO` y
+siempre restaura, salvo con `--sin-restaurar`. La evidencia queda en
+`docs/evidencia/esc18-flutter-*.json`.
+
+Tiempos que reporta `cerrar` (desde el `docker stop`): lectura desde el respaldo (sondeo propio del
+script), **respaldo con lease de escritor** (recuperación de la escritura, del log del respaldo),
+primera lectura del celular desde el respaldo, primer «Iniciar traslado» que llegó al gateway y
+EN_CAMINO guardado. Los dos últimos dependen de cuándo se pulsa el botón.
+
+Ensayo local (2026-12-10, `curl` en lugar del celular): lectura 309 ms, escritor listo 2,5 s, un
+`PATCH start` 200 desde `delivery-backup` y un segundo intento 409; 1 EN_CAMINO en la API,
+`delivery_events` y el outbox. Restaurado: principal escritor. La comprobación «el celular leyó por
+la IP pública» falla en local, como es de esperar.
+
 ## Meta de 99,5 % de disponibilidad (aparte)
 
 La demo solo mide la **recuperación** de una caída de `delivery-service`. Medido en local: ~3 s con

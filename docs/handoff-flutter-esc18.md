@@ -6,8 +6,8 @@ atiende el respaldo) tras unos segundos de errores transitorios.
 
 ## URL y rutas
 
-- Gateway: `API_BASE_URL=http://<IP-ESTATICA-EC2>:3001` (EC2 actual: `http://18.220.121.36:3001`,
-  todavía **sin** este cambio desplegado). En local: `http://10.0.2.2:3001` (emulador).
+- Gateway: `API_BASE_URL=http://<IP-ESTATICA-EC2>:3001` (EC2 actual: `http://18.220.121.36:3001`, con
+  ESC-18 desplegado el 2026-12-07). En local: `http://10.0.2.2:3001` (emulador).
 - Seguimiento: `GET /api/v1/deliveries/{deliveryId}/tracking` con Bearer.
 - Detalle: `GET /api/v1/deliveries/{deliveryId}`.
 - Avance: `PATCH /api/v1/deliveries/{id}/pickup`, `PATCH /api/v1/deliveries/{id}/start` y
@@ -32,8 +32,30 @@ atiende el respaldo) tras unos segundos de errores transitorios.
 
 `PATCH …/start` devuelve 200 con la entrega `{ id, orderId, courierId, status, pickup, dropoff,
 assignedAt, updatedAt }`. Los errores siguen el formato `{ code, message, traceId }`.
-`X-Delivery-Instance` (`delivery-primary` o `delivery-backup`) es solo para depurar: la app no debe
-depender de ella.
+`X-Delivery-Instance` (`delivery-primary` o `delivery-backup`) no cambia la lógica de la app: el flujo
+funciona igual con cualquiera de las dos. Para la demostración, la app la **muestra** (ver abajo).
+
+## Demostración en el celular (Android contra la EC2)
+
+La evidencia se muestra en el celular y la terminal solo provoca y revierte la caída.
+
+- **URL exacta:** `API_BASE_URL=http://18.220.121.36:3001`, la misma antes, durante y después de la
+  caída. No apuntar a otra IP ni a un puerto de servicio.
+- **Entrega:** el `deliveryId` que entrega backend al preparar el ensayo (queda en `RECOGIDO`).
+  Comprador `carlos@aloe.ulima.edu.pe`, repartidor `alex@aloe.ulima.edu.pe`, contraseña `Demo1234!`.
+- **Cabecera:** leer `x-delivery-instance` de cada respuesta de `GET …/deliveries/{id}/tracking` (y
+  de `GET …/deliveries/{id}`) y mostrarla en pantalla, por ejemplo como una etiqueta
+  «Atendido por: delivery-primary / delivery-backup» que se actualiza en cada sondeo (cada 1–2 s
+  durante la demo). En `package:http` va en `response.headers['x-delivery-instance']` y en Dio en
+  `response.headers.value('x-delivery-instance')` (el nombre llega en minúsculas).
+- **Sin cabecera:** los 502/504 de nginx no la traen. Mostrar «reintentando», no «sin instancia».
+- **«Iniciar traslado»:** `PATCH …/start` una sola vez por pulsación. Ante 502/504/timeout, hacer
+  `GET /deliveries/{id}` y repetir solo si sigue en `RECOGIDO`. Un `409 INVALID_DELIVERY_TRANSITION`
+  significa que ya se aplicó: refrescar, no es un error. Mostrar también la cabecera de la respuesta
+  del PATCH: debe decir `delivery-backup`.
+- **Android y HTTP:** el gateway es `http://` (sin TLS). Un build release de Android bloquea el
+  tráfico en claro: hace falta `android:usesCleartextTraffic="true"` o un `network_security_config`
+  que permita `18.220.121.36`. En debug suele estar permitido.
 
 ## Errores transitorios observados en la caída del principal (pruebas locales)
 
