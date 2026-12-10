@@ -13,12 +13,17 @@
 // Uso: npm run demo:prepare-offer
 //      npm run demo:prepare-offer -- --solo-repartidores   (pasos 1-3: sin crear oferta, para la
 //                                                         demo manual donde el pedido lo hace el celular)
+//      npm run demo:prepare-offer -- --cantidad 2          (pasos 4-5 repetidos: N ofertas a la vez
+//                                                         en la bandeja, p. ej. para ESC-REP-USAB-01)
 import { http, login, sleep } from './lib.mjs';
 
 const PASS = 'Demo1234!';
 const DEV_STATIC_OTP = '482913'; // solo para entregas sembradas sin pedido real
 const TAG = '[DEV]';
 const ONLY_COURIERS = process.argv.includes('--solo-repartidores');
+const countArg = process.argv.indexOf('--cantidad');
+const COUNT = countArg > 0 ? Number(process.argv[countArg + 1]) : 1;
+if (!Number.isInteger(COUNT) || COUNT < 1 || COUNT > 5) throw new Error('--cantidad debe ser un entero de 1 a 5');
 
 function must(res, label) {
   if (res.status >= 300) {
@@ -123,54 +128,55 @@ ${TAG} Repartidores libres y DISPONIBLE, bandejas vacías. No se creó oferta.
   process.exit(0);
 }
 
-// 4. Pedido real DELIVERY
-console.log('3. Pedido real (comprador + encargado)');
-await http('PATCH', '/products/prd-cafe-americano/availability', {
-  ...S,
-  body: { availability: 'DISPONIBLE' },
-});
-await http('DELETE', '/cart', B);
-must(
-  await http('POST', '/cart/items', {
-    ...B,
-    body: { productId: 'prd-cafe-americano', quantity: 1, notes: `${TAG} pedido de prueba` },
-  }),
-  'carrito',
-);
-const order = must(
-  await http('POST', '/orders/checkout', {
-    ...B,
-    body: {
-      deliveryMode: 'DELIVERY',
-      dropoffPointId: 'pt-pabellon-v',
-      dropoffReference: `${TAG} Aula V-305`,
-    },
-  }),
-  'checkout',
-);
-must(
-  await http('POST', `/orders/${order.id}/payments`, { ...B, body: { paymentToken: 'tok_demo_dev' } }),
-  'pago',
-);
-const otp = must(await http('GET', `/orders/${order.id}`, B), 'pedido').deliveryCode;
-for (const status of ['EN_PREPARACION', 'LISTO_PARA_REPARTO']) {
-  must(await http('PATCH', `/orders/${order.id}/kitchen-status`, { ...S, body: { status } }), status);
-}
-log(`pedido ${order.id}: LISTO_PARA_REPARTO`);
+for (let n = 1; n <= COUNT; n++) {
+  // 4. Pedido real DELIVERY
+  console.log('3. Pedido real (comprador + encargado)');
+  await http('PATCH', '/products/prd-cafe-americano/availability', {
+    ...S,
+    body: { availability: 'DISPONIBLE' },
+  });
+  await http('DELETE', '/cart', B);
+  must(
+    await http('POST', '/cart/items', {
+      ...B,
+      body: { productId: 'prd-cafe-americano', quantity: 1, notes: `${TAG} pedido de prueba` },
+    }),
+    'carrito',
+  );
+  const order = must(
+    await http('POST', '/orders/checkout', {
+      ...B,
+      body: {
+        deliveryMode: 'DELIVERY',
+        dropoffPointId: 'pt-pabellon-v',
+        dropoffReference: `${TAG} Aula V-305`,
+      },
+    }),
+    'checkout',
+  );
+  must(
+    await http('POST', `/orders/${order.id}/payments`, { ...B, body: { paymentToken: 'tok_demo_dev' } }),
+    'pago',
+  );
+  const otp = must(await http('GET', `/orders/${order.id}`, B), 'pedido').deliveryCode;
+  for (const status of ['EN_PREPARACION', 'LISTO_PARA_REPARTO']) {
+    must(await http('PATCH', `/orders/${order.id}/kitchen-status`, { ...S, body: { status } }), status);
+  }
+  log(`pedido ${order.id}: LISTO_PARA_REPARTO`);
 
-// 5. Esperar la oferta (consumidor de order.ready_for_delivery)
-let offer;
-for (let i = 0; i < 40 && !offer; i++) {
-  const r = await http('GET', '/delivery-offers?status=PENDING', { token: c1.accessToken });
-  offer = r.body.items?.find((o) => o.orderId === order.id);
-  if (!offer) await sleep(500);
-}
-if (!offer) throw new Error('La oferta no apareció en 20 s: revise RabbitMQ y los logs de delivery-service.');
-const seenBy2 = (await http('GET', '/delivery-offers', { token: c2.accessToken })).body.items.some(
-  (o) => o.id === offer.id,
-);
+  // 5. Esperar la oferta (consumidor de order.ready_for_delivery)
+  let offer;
+  for (let i = 0; i < 40 && !offer; i++) {
+    const r = await http('GET', '/delivery-offers?status=PENDING', { token: c1.accessToken });
+    offer = r.body.items?.find((o) => o.orderId === order.id);
+    if (!offer) await sleep(500);
+  }
+  if (!offer) throw new Error('La oferta no apareció en 20 s: revise RabbitMQ y los logs de delivery-service.');
+  const seenBy2 = (await http('GET', '/delivery-offers', { token: c2.accessToken })).body.items.some(
+    (o) => o.id === offer.id,
+  );
 
-console.log(`
+  console.log(`
 ${TAG} Oferta lista (NO aceptada)
   offerId     ${offer.id}
   deliveryId  ${offer.deliveryId}
@@ -181,3 +187,4 @@ ${TAG} Oferta lista (NO aceptada)
   OTP         ${otp}   (lo ve el comprador en su pedido)
   visible para Alex y Lucia: ${seenBy2 ? 'sí' : 'NO'}
 `);
+}
