@@ -165,6 +165,10 @@ services:
       # SOLO DESARROLLO: fallback para entregas sembradas sin pedido real. Vaciar en producción.
       DEV_STATIC_OTP: ${DEV_STATIC_OTP:-482913}
       OTP_MAX_ATTEMPTS: ${OTP_MAX_ATTEMPTS:-5}
+      # RF4.3: antigüedad máxima de la ubicación del repartidor para seguir siendo elegible.
+      # Default 15 min; se puede ampliar por entorno (p. ej. para una demo donde la app aún no
+      # envía la ubicación en vivo) sin tocar el plazo de las ofertas.
+      COURIER_LOCATION_MAX_AGE_SECONDS: ${COURIER_LOCATION_MAX_AGE_SECONDS:-900}
     ports:
       - "${DELIVERY_SERVICE_PORT:-3003}:3003"
     healthcheck:
