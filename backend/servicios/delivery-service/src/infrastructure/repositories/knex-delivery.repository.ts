@@ -809,7 +809,8 @@ export class KnexDeliveryRequestRepository implements DeliveryRequestRepository 
         delivery_id: deliveryId,
         status: 'BUSCANDO_REPARTIDOR',
         label: 'Buscando repartidor',
-        actor_id: null,
+        // Origen automático: order.ready_for_delivery de order-service (mismo actor que la auditoría).
+        actor_id: 'svc:order-service',
         occurred_at: now,
       });
       await trx('audit_logs').insert({

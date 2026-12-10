@@ -28,7 +28,38 @@ export interface TrackingResponseDto {
     status: Delivery['status'];
     occurredAt: string;
     label: string;
+    /** Quién originó el evento, sin IDs ni datos personales; null si no hay actor verificable. */
+    actorLabel: ActorLabel | null;
   }>;
+}
+
+/** ESC-REP-TRAZ-01: etiquetas visibles del actor de un evento de seguimiento. */
+export const ACTOR_LABELS = {
+  self: 'Tú (repartidor)',
+  courier: 'Repartidor asignado',
+  system: 'Sistema',
+} as const;
+export type ActorLabel = (typeof ACTOR_LABELS)[keyof typeof ACTOR_LABELS];
+
+/** Prefijo de actor_id de los eventos automáticos (p. ej. `svc:order-service`). */
+export const SYSTEM_ACTOR_PREFIX = 'svc:';
+
+/**
+ * Deriva la etiqueta del actor registrado en delivery_events.
+ * - `svc:*` -> Sistema (origen automático identificado).
+ * - Usuario con perfil de repartidor: «Tú (repartidor)» si es quien consulta; si no, «Repartidor
+ *   asignado» (solo el repartidor asignado en ese momento puede registrar esos eventos).
+ * - Sin actor (eventos anteriores a este cambio) o actor no reconocible -> null.
+ */
+export function actorLabelFor(
+  actorId: string | null,
+  viewerUserId: string,
+  actorIsCourier: boolean,
+): ActorLabel | null {
+  if (!actorId) return null;
+  if (actorId.startsWith(SYSTEM_ACTOR_PREFIX)) return ACTOR_LABELS.system;
+  if (!actorIsCourier) return null;
+  return actorId === viewerUserId ? ACTOR_LABELS.self : ACTOR_LABELS.courier;
 }
 
 export class DeliveryService {
@@ -114,6 +145,18 @@ export class DeliveryService {
   ): Promise<TrackingResponseDto> {
     const delivery = await this.getDelivery(userId, roles, deliveryId);
     const events = await this.deliveries.listEvents(deliveryId);
+    // Actores de usuario con perfil de repartidor (lectura: la atiende también el respaldo).
+    const userActors = [
+      ...new Set(
+        events
+          .map((e) => e.actorId)
+          .filter((id): id is string => id !== null && !id.startsWith(SYSTEM_ACTOR_PREFIX)),
+      ),
+    ];
+    const courierActors = new Set<string>();
+    for (const actorId of userActors) {
+      if (await this.couriers.findByUserId(actorId)) courierActors.add(actorId);
+    }
 
     let courierLocation: GeoPoint | null = null;
     if (delivery.courierId && ACTIVE_DELIVERY_STATUSES.has(delivery.status)) {
@@ -131,6 +174,7 @@ export class DeliveryService {
         status: e.status,
         occurredAt: e.occurredAt.toISOString(),
         label: e.label,
+        actorLabel: actorLabelFor(e.actorId, userId, e.actorId !== null && courierActors.has(e.actorId)),
       })),
     };
   }

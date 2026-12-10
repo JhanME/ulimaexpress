@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: UL Express - delivery-service API
-  version: 1.2.0
+  version: 1.3.0
   description: >-
     Contrato oficial v1 para Reparto y Seguimiento (RF4.1-RF4.11), reconciliado con
     ulexpress-delivery.openapi.json. /api/v1 es canónico; /api es alias temporal.
@@ -175,7 +175,13 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        '200': { description: Seguimiento de entrega }
+        '200':
+          description: Seguimiento de entrega
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryTracking' }
+        '403': { description: 'Solo el comprador, el repartidor asignado, ADMIN o SUPPORT' }
+        '404': { description: Entrega no encontrada }
   /deliveries/{deliveryId}/confirmation:
     post:
       summary: Confirmar entrega mediante código OTP de 6 dígitos
@@ -259,6 +265,47 @@ components:
         dropoff: { $ref: '#/components/schemas/Place' }
         assignedAt: { type: string, format: date-time, nullable: true }
         updatedAt: { type: string, format: date-time }
+    DeliveryTracking:
+      type: object
+      required: [deliveryId, status, estimatedArrivalAt, courierLocation, events]
+      properties:
+        deliveryId: { type: string }
+        status:
+          type: string
+          enum: [BUSCANDO_REPARTIDOR, ASIGNADO, RECOGIDO, EN_CAMINO, ENTREGADO, SIN_REPARTIDOR, EN_INCIDENCIA, CANCELADO]
+        estimatedArrivalAt: { type: string, format: date-time, nullable: true }
+        courierLocation:
+          type: object
+          nullable: true
+          description: Solo mientras la entrega está activa (ASIGNADO, RECOGIDO, EN_CAMINO)
+          properties:
+            latitude: { type: number }
+            longitude: { type: number }
+            accuracyMeters: { type: number }
+            capturedAt: { type: string, format: date-time }
+        events:
+          type: array
+          description: Historial en orden cronológico; cada cambio de estado agrega un evento en la misma transacción (T-REP-06)
+          items: { $ref: '#/components/schemas/DeliveryTrackingEvent' }
+    DeliveryTrackingEvent:
+      type: object
+      required: [status, occurredAt, label, actorLabel]
+      properties:
+        status:
+          type: string
+          enum: [BUSCANDO_REPARTIDOR, ASIGNADO, RECOGIDO, EN_CAMINO, ENTREGADO, SIN_REPARTIDOR, EN_INCIDENCIA, CANCELADO]
+        occurredAt: { type: string, format: date-time, example: '2026-12-10T17:02:11.348Z' }
+        label: { type: string, example: Pedido en camino }
+        actorLabel:
+          type: string
+          nullable: true
+          enum: ['Tú (repartidor)', 'Repartidor asignado', 'Sistema', null]
+          description: >-
+            Añadido en 1.3.0. «Tú (repartidor)» si el evento lo registró el repartidor que consulta;
+            «Repartidor asignado» si lo registró el repartidor asignado y consulta otro usuario
+            autorizado; «Sistema» para eventos automáticos de origen identificado; null si el evento
+            no tiene actor verificable (p. ej. eventos anteriores a 1.3.0). Nunca expone IDs ni datos
+            personales.
   securitySchemes:
     bearerAuth:
       type: http

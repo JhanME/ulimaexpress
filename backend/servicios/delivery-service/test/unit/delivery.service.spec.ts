@@ -348,6 +348,52 @@ describe('delivery-service HTTP & domain rules', () => {
     expect(finalTracking.body.courierLocation).toBeNull();
   });
 
+  it('ESC-REP-TRAZ-01: tracking incluye actorLabel sin exponer IDs ni datos personales', async () => {
+    const token = signCourierToken();
+    await request(app)
+      .patch('/api/couriers/me/availability')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ availability: 'DISPONIBLE', locationConsent: true });
+    // Historial previo: un evento sin actor (anterior al cambio), uno automático y uno de un actor
+    // que no es repartidor (no verificable).
+    eventsMap.get('delivery-001')!.push(
+      { status: 'BUSCANDO_REPARTIDOR', occurredAt: new Date('2026-12-01T10:00:00Z'), label: 'Buscando repartidor', actorId: null },
+      { status: 'BUSCANDO_REPARTIDOR', occurredAt: new Date('2026-12-01T10:00:01Z'), label: 'Buscando repartidor', actorId: 'svc:order-service' },
+      { status: 'BUSCANDO_REPARTIDOR', occurredAt: new Date('2026-12-01T10:00:02Z'), label: 'Nota', actorId: 'usr-no-courier' },
+    );
+    expect((await request(app).post('/api/delivery-offers/offer-001/accept').set('Authorization', `Bearer ${token}`)).status).toBe(200);
+    expect((await request(app).patch('/api/deliveries/delivery-001/pickup').set('Authorization', `Bearer ${token}`)).status).toBe(200);
+    const before = (await request(app).get('/api/deliveries/delivery-001/tracking').set('Authorization', `Bearer ${token}`)).body;
+
+    const start = await request(app).patch('/api/deliveries/delivery-001/start').set('Authorization', `Bearer ${token}`);
+    expect(start.status).toBe(200);
+
+    const asCourier = await request(app).get('/api/deliveries/delivery-001/tracking').set('Authorization', `Bearer ${token}`);
+    expect(asCourier.status).toBe(200);
+    const events = asCourier.body.events as Array<Record<string, unknown>>;
+    // Se conservan los eventos anteriores y se agrega exactamente uno EN_CAMINO.
+    expect(events.slice(0, before.events.length).map(({ actorLabel: _a, ...e }) => e)).toEqual(
+      before.events.map(({ actorLabel: _a, ...e }: Record<string, unknown>) => e),
+    );
+    expect(events.length).toBe(before.events.length + 1);
+    expect(events.filter((e) => e.status === 'EN_CAMINO')).toHaveLength(1);
+    const last = events[events.length - 1]!;
+    expect(last).toMatchObject({ status: 'EN_CAMINO', label: 'Pedido en camino', actorLabel: 'Tú (repartidor)' });
+    expect(String(last.occurredAt)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(events.slice(0, 3).map((e) => e.actorLabel)).toEqual([null, 'Sistema', null]);
+
+    const buyerToken = jwt.sign({ roles: ['STUDENT'], fullName: 'Carlos' }, jwtSecret, {
+      subject: 'usr-buyer-001',
+      jwtid: 'jti-buyer',
+      expiresIn: 3600,
+    });
+    const asBuyer = await request(app).get('/api/deliveries/delivery-001/tracking').set('Authorization', `Bearer ${buyerToken}`);
+    expect(asBuyer.status).toBe(200);
+    expect(asBuyer.body.events[asBuyer.body.events.length - 1].actorLabel).toBe('Repartidor asignado');
+    const raw = JSON.stringify(asBuyer.body.events);
+    for (const secret of ['usr-courier-001', 'usr-no-courier', 'svc:', '@']) expect(raw).not.toContain(secret);
+  });
+
   it('replays the previous result when the same Idempotency-Key is retried', async () => {
     const token = signCourierToken();
     await request(app)
