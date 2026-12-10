@@ -15,6 +15,8 @@ atiende el respaldo) tras unos segundos de errores transitorios.
 
 ## Contrato vigente de `/tracking` (200)
 
+`actorLabel` (desde 1.3.0): ver `docs/handoff-flutter-traz.md`.
+
 ```json
 {
   "deliveryId": "delivery-…",
@@ -22,10 +24,10 @@ atiende el respaldo) tras unos segundos de errores transitorios.
   "estimatedArrivalAt": "…",
   "courierLocation": null,
   "events": [
-    { "status": "BUSCANDO_REPARTIDOR", "occurredAt": "…", "label": "Buscando repartidor" },
-    { "status": "ASIGNADO", "occurredAt": "…", "label": "Repartidor asignado" },
-    { "status": "RECOGIDO", "occurredAt": "…", "label": "Pedido recogido" },
-    { "status": "EN_CAMINO", "occurredAt": "…", "label": "Pedido en camino" }
+    { "status": "BUSCANDO_REPARTIDOR", "occurredAt": "…", "label": "Buscando repartidor", "actorLabel": "Sistema" },
+    { "status": "ASIGNADO", "occurredAt": "…", "label": "Repartidor asignado", "actorLabel": "Tú (repartidor)" },
+    { "status": "RECOGIDO", "occurredAt": "…", "label": "Pedido recogido", "actorLabel": "Tú (repartidor)" },
+    { "status": "EN_CAMINO", "occurredAt": "…", "label": "Pedido en camino", "actorLabel": "Tú (repartidor)" }
   ]
 }
 ```
