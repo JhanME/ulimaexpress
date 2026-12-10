@@ -30,6 +30,29 @@ Diagnóstico: `/health/ready` indica si la instancia está lista (PostgreSQL y R
 `/health/writer` da 200 solo en la instancia que tiene el lease y muestra el token. Todas las
 respuestas llevan la cabecera `X-Delivery-Instance`.
 
+## Operación normal (sin scripts)
+
+El failover es parte del sistema; no hace falta preparar nada ni restaurar a mano:
+
+- **Apagar cualquiera de las dos instancias** (`docker stop ulexpress-delivery-service` o
+  `docker stop ulexpress-delivery-service-backup`): la otra atiende lecturas de inmediato y toma el
+  lease de escritura. Las escrituras reciben 502/504 durante unos segundos (medido en local:
+  3,8 s al apagar el principal; casi nada al apagar el respaldo, porque el principal tiene
+  prioridad) y después todo sigue igual, incluidos los eventos entre servicios (oferta creada desde
+  order-service, pedido `COMPLETADO` al entregar).
+- **Volver a encenderla** (`docker start …`): queda como respaldo sin lease. El sistema sigue
+  funcionando con el otro escritor; **no hace falta** devolver el lease al principal. Si se quiere,
+  `docker restart ulexpress-delivery-service-backup` lo devuelve de forma ordenada.
+- **Caída abrupta** (`docker kill` o fallo del proceso): igual, pero el traspaso espera a que venza
+  el lease (unos 9 s). Con `restart: unless-stopped` el contenedor caído vuelve solo como respaldo.
+- **Reinicio de la máquina:** si los servicios arrancan antes que RabbitMQ, `/health/ready`
+  reintenta la conexión en cada chequeo y quedan `healthy` solos en cuanto RabbitMQ acepta
+  conexiones (antes se quedaban `unhealthy` hasta reiniciarlos).
+
+Prueba local del 2026-12-10 (`docker compose`, sin scripts de demo): con cada instancia apagada y
+después encendida, flujo completo comprador → cocina → oferta → aceptar → recoger → iniciar
+traslado → entregar con OTP → pedido `COMPLETADO`, todo 200.
+
 ## Prueba de aceptación: `npm run demo:esc18`
 
 1. Prepara una entrega en `RECOGIDO`: pedido real, aceptación con Idempotency-Key y recojo.
@@ -126,7 +149,7 @@ docker restart ulexpress-delivery-service-backup     # en el primer despliegue e
 node scripts/demo/esc18-failover.mjs 2>&1 | tee ~/esc18-ec2-$(date +%F-%H%M).log   # requiere Node >= 18
 ```
 
-Restauración manual: `docker start ulexpress-delivery-service && docker restart ulexpress-delivery-service-backup`.
+Tras una caída basta `docker start ulexpress-delivery-service`. Devolver el lease al principal es opcional: `docker restart ulexpress-delivery-service-backup`.
 
 ## Exposición en vivo
 
@@ -146,7 +169,7 @@ Comandos sueltos:
 | Acción | Comando |
 |---|---|
 | Detener solo el principal | `docker stop ulexpress-delivery-service` |
-| Restaurar el principal | `docker start ulexpress-delivery-service` y luego `docker restart ulexpress-delivery-service-backup` |
+| Restaurar el principal | `docker start ulexpress-delivery-service` (opcional, para devolverle el lease: `docker restart ulexpress-delivery-service-backup`) |
 | Ver quién escribe | `docker exec ulexpress-postgres psql -U delivery_svc -d ulexpress -c "select holder, fencing_token, expires_at from service_leases"` |
 
 ### Guion (30–45 s)

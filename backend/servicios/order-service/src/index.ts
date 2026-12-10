@@ -89,7 +89,7 @@ async function bootstrap() {
           return true;
         },
       },
-      { name: 'rabbitmq', check: async () => rabbit.isConnected() },
+      { name: 'rabbitmq', check: () => rabbit.ensureConnected() },
     ],
   });
 

@@ -184,7 +184,7 @@ async function bootstrap() {
       },
       {
         name: 'rabbitmq',
-        check: async () => rabbit.isConnected(),
+        check: () => rabbit.ensureConnected(),
       },
     ],
   });

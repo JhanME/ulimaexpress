@@ -5,6 +5,8 @@ import { EventEnvelope, eventEnvelopeSchema } from './event-envelope';
 export class RabbitMqClient {
   private connection: amqp.ChannelModel | null = null;
   private channel: amqp.ConfirmChannel | null = null;
+  /** Conexión en curso: llamadas simultáneas (outbox y health check) comparten un solo intento. */
+  private connecting: Promise<void> | null = null;
 
   constructor(
     private readonly url: string,
@@ -14,6 +16,13 @@ export class RabbitMqClient {
 
   async connect(): Promise<void> {
     if (this.channel) return;
+    this.connecting ??= this.open().finally(() => {
+      this.connecting = null;
+    });
+    return this.connecting;
+  }
+
+  private async open(): Promise<void> {
     const conn = await amqp.connect(this.url);
     conn.on('error', (err) => {
       this.logger.error('RabbitMQ connection error', { error: err.message });
@@ -22,14 +31,36 @@ export class RabbitMqClient {
       this.connection = null;
       this.channel = null;
     });
-    const ch = await conn.createConfirmChannel();
-    await ch.assertExchange(this.exchange, 'topic', { durable: true });
-    this.connection = conn;
-    this.channel = ch;
+    try {
+      const ch = await conn.createConfirmChannel();
+      await ch.assertExchange(this.exchange, 'topic', { durable: true });
+      this.connection = conn;
+      this.channel = ch;
+    } catch (err) {
+      await conn.close().catch(() => undefined);
+      throw err;
+    }
   }
 
   isConnected(): boolean {
     return this.connection !== null && this.channel !== null;
+  }
+
+  /**
+   * Para /health/ready: si no hay conexión, intenta abrirla en vez de solo informarlo. Así un
+   * servicio que arrancó antes que RabbitMQ (p. ej. al reiniciar la máquina) vuelve a estar listo
+   * solo, sin esperar a publicar un evento ni a que alguien lo reinicie. No lanza.
+   */
+  async ensureConnected(): Promise<boolean> {
+    if (this.isConnected()) return true;
+    try {
+      await this.connect();
+    } catch (err) {
+      this.logger.warn('RabbitMQ still unavailable', {
+        error: err instanceof Error ? err.message : 'Unknown error',
+      });
+    }
+    return this.isConnected();
   }
 
   async publish(routingKey: string, envelope: EventEnvelope): Promise<void> {
