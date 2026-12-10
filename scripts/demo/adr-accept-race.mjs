@@ -11,7 +11,7 @@
 // Uso: node scripts/demo/adr-accept-race.mjs   (requiere docker compose up)
 import fs from 'node:fs';
 import path from 'node:path';
-import { check, finish, http, login, psql, psqlExpectError, psqlRows, section, sleep } from './lib.mjs';
+import { check, finish, http, login, psql, psqlExpectError, psqlRows, section, setCourierLocation, sleep } from './lib.mjs';
 
 const ROLE = 'delivery_svc';
 const RABBIT = process.env.RABBITMQ_MGMT_URL ?? 'http://localhost:15672';
@@ -75,6 +75,7 @@ for (const c of [c1, c2]) {
     body: { availability: 'DISPONIBLE', locationConsent: true },
   });
   check(`${c.user.id} -> DISPONIBLE`, r.status === 200 && r.body.availability === 'DISPONIBLE', r.body.courierId);
+  await setCourierLocation(c.accessToken); // RF4.3: elegible con ubicación vigente
 }
 for (const c of [c1, c2]) {
   const r = await http('GET', '/delivery-offers?status=PENDING', { token: c.accessToken });

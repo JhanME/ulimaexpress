@@ -54,14 +54,24 @@ async function bootstrap() {
     },
   );
 
-  // Consumidor idempotente: delivery.delivered -> pedido COMPLETADO
+  // Consumidor idempotente de Reparto:
+  // - delivery.delivered -> pedido COMPLETADO
+  // - delivery.sin_repartidor (RF4.10) -> se registra; Pedidos decide esperar, PICK-UP o cancelar
   // Reintenta hasta que RabbitMQ acepte conexiones y se reconecta si la conexión cae.
   const stopConsumer: (() => Promise<void>) | null = startConsumerWithRetry(
     env.RABBITMQ_URL,
     env.RABBITMQ_EXCHANGE,
     logger,
-    { queue: 'order-service.delivery-events', bindingKeys: ['delivery.delivered'] },
+    {
+      queue: 'order-service.delivery-events',
+      bindingKeys: ['delivery.delivered', 'delivery.sin_repartidor'],
+    },
     async (event) => {
+      if (event.eventType === 'delivery.sin_repartidor') {
+        const done = await orders.handleDeliveryNoCourier(event.eventId, event.data);
+        logger.info('delivery.sin_repartidor processed', { eventId: event.eventId, applied: done });
+        return;
+      }
       const done = await orders.handleDeliveryDelivered(event.eventId, event.data);
       logger.info('delivery.delivered processed', { eventId: event.eventId, applied: done });
     },

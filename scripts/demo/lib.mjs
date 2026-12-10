@@ -79,3 +79,19 @@ export function finish() {
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Punto de recojo de los pedidos de demo: Cafetería Central (semilla de catalog-service). */
+export const DEMO_PICKUP = { latitude: -12.08473, longitude: -76.97141 };
+
+/**
+ * RF4.3: un repartidor solo ve y acepta ofertas con ubicación vigente dentro del radio de la ronda.
+ * Registra su ubicación (por defecto, en el punto de recojo) como lo haría la app.
+ */
+export async function setCourierLocation(token, at = DEMO_PICKUP) {
+  const res = await http('PUT', '/couriers/me/location', {
+    token,
+    body: { ...at, accuracyMeters: 10, capturedAt: new Date().toISOString() },
+  });
+  if (res.status >= 300) throw new Error(`ubicación -> HTTP ${res.status} ${JSON.stringify(res.body)}`);
+  return res;
+}

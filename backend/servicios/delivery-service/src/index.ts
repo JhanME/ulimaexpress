@@ -6,7 +6,7 @@ import {
   startConsumerWithRetry,
 } from '@ulexpress/shared';
 import { z } from 'zod';
-import { loadDeliveryEnv } from './config/env';
+import { loadDeliveryEnv, searchPolicyFromEnv } from './config/env';
 import { createDeliveryApp } from './app';
 import { CourierService } from './application/services/courier.service';
 import { DeliveryService } from './application/services/delivery.service';
@@ -54,7 +54,8 @@ async function bootstrap() {
   const tx: WriteTx = (fn) => lease.transaction(fn);
 
   const courierRepo = new KnexCourierRepository(db, tx);
-  const offerRepo = new KnexOfferRepository(db, tx);
+  const searchPolicy = searchPolicyFromEnv(env);
+  const offerRepo = new KnexOfferRepository(db, tx, searchPolicy);
   const deliveryRepo = new KnexDeliveryRepository(db, tx);
   const requestRepo = new KnexDeliveryRequestRepository(db, tx);
   const roleSync = new KnexCourierRoleSyncRepository(db, tx);
@@ -104,8 +105,12 @@ async function bootstrap() {
     expirySweep = setInterval(() => {
       offerRepo
         .expireOverdue(new Date())
-        .then((ids) => {
-          if (ids.length > 0) logger.info('Delivery offers expired', { count: ids.length, ids });
+        .then((r) => {
+          if (r.expired.length > 0) {
+            logger.info('Delivery offers expired', { count: r.expired.length, ids: r.expired });
+          }
+          for (const round of r.roundsOpened) logger.info('Delivery offer round opened', round);
+          for (const done of r.exhausted) logger.info('Delivery without courier (rounds exhausted)', done);
         })
         .catch((err) =>
           logger.error('Offer expiry sweep failed', {
@@ -127,7 +132,7 @@ async function bootstrap() {
           const result = await requestRepo.createFromOrderEvent(
             event.eventId,
             data,
-            env.OFFER_TTL_MINUTES,
+            searchPolicy,
           );
           logger.info('order.ready_for_delivery processed', { eventId: event.eventId, ...result });
         },

@@ -20,11 +20,57 @@ import {
   DeliveryRequest,
   DeliveryRequestRepository,
   DeliveryRepository,
+  ExpirySweepResult,
   OfferRepository,
 } from '../../domain/ports/repositories';
+import {
+  CourierCandidate,
+  DEFAULT_SEARCH_POLICY,
+  ineligibilityReason,
+  radiusForRound,
+  SearchPolicy,
+} from '../../domain/search-policy';
 import { plainWriteTx, WriteTx } from '../lease/writer-lease';
 
 const ACCEPT_OFFER_SCOPE = 'delivery-offer.accept';
+const SYSTEM_ACTOR = 'svc:delivery-service';
+
+/** Perfil + ubicación del repartidor para la regla de elegibilidad (RF4.3). */
+async function loadCandidate(
+  db: Knex | Knex.Transaction,
+  courierId: string,
+): Promise<CourierCandidate | null> {
+  const row = await db('couriers as c')
+    .leftJoin('courier_locations as l', 'l.courier_id', 'c.id')
+    .where('c.id', courierId)
+    .first(
+      'c.enabled',
+      'c.availability',
+      'c.location_consent',
+      'c.active_delivery_id',
+      'l.latitude',
+      'l.longitude',
+      'l.captured_at',
+    );
+  if (!row) return null;
+  return {
+    enabled: Boolean(row.enabled),
+    availability: String(row.availability),
+    locationConsent: Boolean(row.location_consent),
+    activeDeliveryId: row.active_delivery_id ? String(row.active_delivery_id) : null,
+    location:
+      row.latitude !== null && row.latitude !== undefined
+        ? {
+            latitude: Number(row.latitude),
+            longitude: Number(row.longitude),
+            capturedAt: toDate(row.captured_at),
+          }
+        : null,
+  };
+}
+
+const radiusOf = (row: Record<string, unknown>): number | null =>
+  row.radius_meters === null || row.radius_meters === undefined ? null : Number(row.radius_meters);
 
 function parseJson<T>(val: T | string): T {
   return typeof val === 'string' ? (JSON.parse(val) as T) : val;
@@ -154,6 +200,7 @@ export class KnexOfferRepository implements OfferRepository {
   constructor(
     private readonly db: Knex,
     private readonly tx: WriteTx = plainWriteTx(db),
+    private readonly policy: SearchPolicy = DEFAULT_SEARCH_POLICY,
   ) {}
 
   async listForCourier(courierId: string, status: OfferStatus): Promise<DeliveryOffer[]> {
@@ -202,7 +249,22 @@ export class KnexOfferRepository implements OfferRepository {
           .limit(50);
     }
 
-    const rows = await query;
+    let rows: Array<Record<string, unknown>> = await query;
+    if (status === 'PENDING') {
+      // RF4.3/RF4.4: la ronda solo se ofrece a repartidores elegibles dentro de su radio.
+      const candidate = await loadCandidate(this.db, courierId);
+      rows = candidate
+        ? rows.filter(
+            (row) =>
+              ineligibilityReason(
+                candidate,
+                { pickup: parseJson<Place>(row.pickup as string), radiusMeters: radiusOf(row) },
+                this.policy,
+                now,
+              ) === null,
+          )
+        : [];
+    }
     return rows.map((row) => {
       const expiresAt = toDate(row.expires_at);
       let effective = row.status as OfferStatus;
@@ -214,41 +276,145 @@ export class KnexOfferRepository implements OfferRepository {
         deliveryId: String(row.delivery_id),
         orderId: String(row.order_id),
         courierId: row.courier_id ? String(row.courier_id) : null,
-        pickup: parseJson<Place>(row.pickup),
-        dropoff: parseJson<Place>(row.dropoff),
+        pickup: parseJson<Place>(row.pickup as string),
+        dropoff: parseJson<Place>(row.dropoff as string),
         distanceMeters: Number(row.distance_meters),
         estimatedMinutes: Number(row.estimated_minutes),
         compensationCents: Number(row.compensation_cents),
         currency: 'PEN',
         status: effective,
         expiresAt,
+        roundNumber: Number(row.round_number ?? 1),
+        radiusMeters: radiusOf(row),
       };
     });
   }
 
-  async expireOverdue(now: Date): Promise<string[]> {
+  async expireOverdue(now: Date): Promise<ExpirySweepResult> {
     return this.tx(async (trx) => {
+      const result: ExpirySweepResult = { expired: [], roundsOpened: [], exhausted: [] };
       // UPDATE condicional: una oferta aceptada en paralelo (lock de fila en accept) ya no está
-      // PENDING cuando PostgreSQL reevalúa el WHERE, así que no se expira.
-      const expired: Array<{ id: string; delivery_id: string; order_id: string }> = await trx(
-        'delivery_offers',
-      )
-        .where('status', 'PENDING')
-        .andWhere('expires_at', '<=', now)
-        .update({ status: 'EXPIRED' })
-        .returning(['id', 'delivery_id', 'order_id']);
-      if (expired.length > 0) {
-        await trx('audit_logs').insert(
-          expired.map((o) => ({
-            actor_id: 'svc:delivery-service',
-            entity_type: 'DELIVERY_OFFER',
-            entity_id: o.id,
-            action: 'DELIVERY_OFFER_EXPIRED',
-            metadata: JSON.stringify({ deliveryId: o.delivery_id, orderId: o.order_id }),
-          })),
-        );
+      // PENDING cuando PostgreSQL reevalúa el WHERE, así que no se expira. Un reproceso no
+      // encuentra nada que expirar y, por tanto, no abre otra ronda.
+      const expired: Array<{ id: string; delivery_id: string; order_id: string; round_number: number }> =
+        await trx('delivery_offers')
+          .where('status', 'PENDING')
+          .andWhere('expires_at', '<=', now)
+          .update({ status: 'EXPIRED' })
+          .returning(['id', 'delivery_id', 'order_id', 'round_number']);
+      if (expired.length === 0) return result;
+      result.expired = expired.map((o) => o.id);
+      await trx('audit_logs').insert(
+        expired.map((o) => ({
+          actor_id: SYSTEM_ACTOR,
+          entity_type: 'DELIVERY_OFFER',
+          entity_id: o.id,
+          action: 'DELIVERY_OFFER_EXPIRED',
+          metadata: JSON.stringify({
+            deliveryId: o.delivery_id,
+            orderId: o.order_id,
+            roundNumber: Number(o.round_number),
+          }),
+        })),
+      );
+
+      // RF4.3 / RF4.10: por cada entrega afectada, la ronda siguiente o SIN_REPARTIDOR.
+      const deliveryIds = [...new Set(expired.map((o) => o.delivery_id))].sort();
+      for (const deliveryId of deliveryIds) {
+        // Mismo orden de bloqueo que accept (oferta -> entrega): sin interbloqueos.
+        const delivery = await trx('deliveries').where({ id: deliveryId }).forUpdate().first();
+        // Una aceptación confirmada antes conserva su asignación: no hay nueva ronda.
+        if (!delivery || delivery.status !== 'BUSCANDO_REPARTIDOR' || delivery.courier_id) continue;
+        const stillOpen = await trx('delivery_offers')
+          .where({ delivery_id: deliveryId, status: 'PENDING' })
+          .andWhere('expires_at', '>', now)
+          .first('id');
+        if (stillOpen) continue; // no era la última oferta vigente
+        const last = await trx('delivery_offers')
+          .where({ delivery_id: deliveryId })
+          .orderBy('round_number', 'desc')
+          .first();
+        if (!last) continue;
+        const nextRound = Number(last.round_number) + 1;
+
+        if (nextRound > this.policy.maxRounds) {
+          const done = await trx('deliveries')
+            .where({ id: deliveryId, status: 'BUSCANDO_REPARTIDOR' })
+            .whereNull('courier_id')
+            .update({ status: 'SIN_REPARTIDOR', updated_at: now })
+            .returning('id');
+          if (done.length === 0) continue;
+          const rounds = Number(last.round_number);
+          await trx('delivery_events').insert({
+            delivery_id: deliveryId,
+            status: 'SIN_REPARTIDOR',
+            label: 'Sin repartidor disponible',
+            actor_id: SYSTEM_ACTOR,
+            occurred_at: now,
+          });
+          await trx('audit_logs').insert({
+            actor_id: SYSTEM_ACTOR,
+            entity_type: 'DELIVERY',
+            entity_id: deliveryId,
+            action: 'DELIVERY_NO_COURIER_FOUND',
+            metadata: JSON.stringify({ orderId: delivery.order_id, rounds, lastRadiusMeters: radiusOf(last) }),
+          });
+          await insertOutboxEvent(trx, {
+            eventType: 'delivery.sin_repartidor',
+            producer: 'delivery-service',
+            payload: {
+              deliveryId,
+              orderId: String(delivery.order_id),
+              rounds,
+              lastRadiusMeters: radiusOf(last),
+              occurredAt: now.toISOString(),
+            },
+          });
+          result.exhausted.push({ deliveryId, orderId: String(delivery.order_id), rounds });
+          continue;
+        }
+
+        const offerId = `offer-${crypto.randomUUID()}`;
+        const radiusMeters = radiusForRound(this.policy, nextRound);
+        // Índice único (delivery_id, round_number): nunca dos ofertas para la misma ronda.
+        await trx('delivery_offers').insert({
+          id: offerId,
+          delivery_id: deliveryId,
+          order_id: last.order_id,
+          pickup: JSON.stringify(parseJson<Place>(last.pickup)),
+          dropoff: JSON.stringify(parseJson<Place>(last.dropoff)),
+          distance_meters: last.distance_meters,
+          estimated_minutes: last.estimated_minutes,
+          compensation_cents: last.compensation_cents,
+          currency: last.currency,
+          status: 'PENDING',
+          expires_at: new Date(now.getTime() + this.policy.offerTtlMinutes * 60_000),
+          round_number: nextRound,
+          radius_meters: radiusMeters,
+        });
+        await trx('delivery_events').insert({
+          delivery_id: deliveryId,
+          status: 'BUSCANDO_REPARTIDOR',
+          label: `Buscando repartidor (ronda ${nextRound})`,
+          actor_id: SYSTEM_ACTOR,
+          occurred_at: now,
+        });
+        await trx('audit_logs').insert({
+          actor_id: SYSTEM_ACTOR,
+          entity_type: 'DELIVERY_OFFER',
+          entity_id: offerId,
+          action: 'DELIVERY_OFFER_ROUND_OPENED',
+          metadata: JSON.stringify({
+            deliveryId,
+            orderId: last.order_id,
+            roundNumber: nextRound,
+            radiusMeters,
+            previousOfferId: last.id,
+          }),
+        });
+        result.roundsOpened.push({ deliveryId, offerId, roundNumber: nextRound, radiusMeters });
       }
-      return expired.map((o) => o.id);
+      return result;
     });
   }
 
@@ -363,6 +529,25 @@ export class KnexOfferRepository implements OfferRepository {
       throw new ConflictError(
         'Debes estar DISPONIBLE para aceptar oportunidades.',
         'COURIER_NOT_AVAILABLE',
+      );
+    }
+
+    // RF4.3/RF4.4: la ronda solo se ofrece a repartidores elegibles; se valida aquí, bajo el lock.
+    const candidate = await loadCandidate(trx, params.courierId);
+    const reason = candidate
+      ? ineligibilityReason(
+          candidate,
+          { pickup: parseJson<Place>(offer.pickup), radiusMeters: radiusOf(offer) },
+          this.policy,
+          new Date(),
+        )
+      : 'NOT_ENABLED';
+    if (reason) {
+      throw new AppError(
+        409,
+        'COURIER_NOT_ELIGIBLE',
+        'No eres elegible para esta ronda: necesitas consentimiento y una ubicación vigente dentro de su radio.',
+        { reason },
       );
     }
 
@@ -763,7 +948,7 @@ export class KnexDeliveryRequestRepository implements DeliveryRequestRepository 
     private readonly tx: WriteTx = plainWriteTx(db),
   ) {}
 
-  async createFromOrderEvent(eventId: string, r: DeliveryRequest, offerTtlMinutes: number) {
+  async createFromOrderEvent(eventId: string, r: DeliveryRequest, policy: SearchPolicy) {
     return this.tx(async (trx) => {
       // Deduplicación por eventId (consumidor idempotente) en la misma transacción.
       const inserted = await trx('inbox_events')
@@ -803,7 +988,9 @@ export class KnexDeliveryRequestRepository implements DeliveryRequestRepository 
         compensation_cents: r.compensationCents,
         currency: 'PEN',
         status: 'PENDING',
-        expires_at: new Date(now.getTime() + offerTtlMinutes * 60_000),
+        expires_at: new Date(now.getTime() + policy.offerTtlMinutes * 60_000),
+        round_number: 1,
+        radius_meters: radiusForRound(policy, 1),
       });
       await trx('delivery_events').insert({
         delivery_id: deliveryId,

@@ -20,6 +20,8 @@ export interface OfferDto {
   };
   status: OfferStatus;
   expiresAt: string;
+  /** RF4.3: ronda de búsqueda (1, 2, …). Opcional en el contrato: los clientes pueden ignorarlo. */
+  roundNumber?: number;
 }
 
 export class OfferService {
@@ -57,6 +59,7 @@ export class OfferService {
       },
       status: o.status,
       expiresAt: o.expiresAt.toISOString(),
+      roundNumber: o.roundNumber,
     }));
 
     return { items, total: items.length };

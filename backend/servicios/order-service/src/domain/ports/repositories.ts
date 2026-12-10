@@ -115,6 +115,16 @@ export interface OrderRepository {
     orderId: string;
     deliveredAt: string;
   }): Promise<boolean>;
+  /**
+   * RF4.10: Reparto agotó las rondas sin repartidor. Se registra (idempotente por eventId) sin
+   * cambiar el estado: Pedidos decide después si esperar, pasar a PICK-UP o cancelar.
+   */
+  recordNoCourierFound(params: {
+    eventId: string;
+    orderId: string;
+    deliveryId: string;
+    rounds: number;
+  }): Promise<boolean>;
   cancel(params: {
     orderId: string;
     actorId: string;

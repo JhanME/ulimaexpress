@@ -4,7 +4,7 @@
 //
 // 1. Libera a los dos repartidores de demo de entregas anteriores:
 //    ASIGNADO -> abandono; RECOGIDO/EN_CAMINO -> se completa con su OTP.
-// 2. Los deja DISPONIBLE (con consentimiento de ubicación).
+// 2. Los deja DISPONIBLE (con consentimiento) y registra su ubicación en el punto de recojo (RF4.3).
 // 3. Retira de su bandeja las ofertas PENDING antiguas (rechazo por repartidor, auditado).
 // 4. Crea un pedido real DELIVERY: carrito -> checkout -> pago -> cocina LISTO_PARA_REPARTO.
 // 5. Espera la oferta creada desde order.ready_for_delivery e imprime offerId y deliveryId.
@@ -15,7 +15,7 @@
 //                                                         demo manual donde el pedido lo hace el celular)
 //      npm run demo:prepare-offer -- --cantidad 2          (pasos 4-5 repetidos: N ofertas a la vez
 //                                                         en la bandeja, p. ej. para ESC-REP-USAB-01)
-import { http, login, sleep } from './lib.mjs';
+import { http, login, setCourierLocation, sleep } from './lib.mjs';
 
 const PASS = 'Demo1234!';
 const DEV_STATIC_OTP = '482913'; // solo para entregas sembradas sin pedido real
@@ -104,7 +104,9 @@ for (const c of couriers) {
     }),
     'disponibilidad',
   );
-  log(`${c.name}: ${av.availability}`);
+  // RF4.3: ubicación vigente en el punto de recojo, para ser elegible en la ronda 1.
+  await setCourierLocation(c.token);
+  log(`${c.name}: ${av.availability} (ubicación en el punto de recojo)`);
 }
 if (skipped.length === couriers.length) {
   throw new Error(`Ningún repartidor de demo quedó libre (${skipped.join(', ')}). Resuelva sus entregas activas.`);

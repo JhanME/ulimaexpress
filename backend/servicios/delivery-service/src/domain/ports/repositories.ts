@@ -1,3 +1,4 @@
+import { SearchPolicy } from '../search-policy';
 import {
   AbandonmentReason,
   AvailabilityStatus,
@@ -43,8 +44,18 @@ export interface OfferRepository {
   }): Promise<AcceptOfferResult>;
   /** Rechazo por repartidor (idempotente). La oferta sigue vigente para los demás. */
   rejectOffer(offerId: string, courierId: string, actorUserId: string): Promise<void>;
-  /** Marca EXPIRED las ofertas PENDING vencidas; devuelve los ids expirados. */
-  expireOverdue(now: Date): Promise<string[]>;
+  /**
+   * Marca EXPIRED las ofertas PENDING vencidas y, por cada entrega que siga BUSCANDO_REPARTIDOR
+   * sin otra oferta vigente, abre la ronda siguiente o, agotadas las rondas, la pasa a
+   * SIN_REPARTIDOR (RF4.3, RF4.10). Todo en una transacción; solo lo ejecuta el dueño del lease.
+   */
+  expireOverdue(now: Date): Promise<ExpirySweepResult>;
+}
+
+export interface ExpirySweepResult {
+  expired: string[];
+  roundsOpened: Array<{ deliveryId: string; offerId: string; roundNumber: number; radiusMeters: number }>;
+  exhausted: Array<{ deliveryId: string; orderId: string; rounds: number }>;
 }
 
 export interface DeliveryRepository {
@@ -101,7 +112,7 @@ export interface DeliveryRequestRepository {
   createFromOrderEvent(
     eventId: string,
     request: DeliveryRequest,
-    offerTtlMinutes: number,
+    policy: SearchPolicy,
   ): Promise<{ created: boolean; deliveryId?: string; offerId?: string }>;
 }
 

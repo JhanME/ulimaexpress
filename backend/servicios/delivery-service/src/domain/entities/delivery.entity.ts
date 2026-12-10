@@ -55,6 +55,9 @@ export interface DeliveryOffer {
   currency: 'PEN';
   status: OfferStatus;
   expiresAt: Date;
+  /** RF4.3: ronda de búsqueda (1, 2, …) y radio con el que empezó (null = oferta previa). */
+  roundNumber: number;
+  radiusMeters: number | null;
 }
 
 export interface Delivery {

@@ -6,6 +6,7 @@ import { CourierService } from '../../src/application/services/courier.service';
 import { DeliveryService } from '../../src/application/services/delivery.service';
 import { OfferService } from '../../src/application/services/offer.service';
 import { loadDeliveryEnv } from '../../src/config/env';
+import { DEFAULT_SEARCH_POLICY } from '../../src/domain/search-policy';
 import { createDeliveryDb } from '../../src/infrastructure/database/knex';
 import { DevOtpValidatorAdapter } from '../../src/infrastructure/otp/dev-otp-validator.adapter';
 import {
@@ -55,6 +56,12 @@ describe('delivery-service PostgreSQL integration & concurrency (ADR aceptación
         .set('Authorization', `Bearer ${token}`)
         .send({ availability: 'DISPONIBLE', locationConsent: true });
       expect(res.status).toBe(200);
+      // RF4.3: solo es elegible con ubicación vigente (en el punto de recojo de offer-001).
+      const loc = await request(app)
+        .put('/api/v1/couriers/me/location')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ latitude: -12.08473, longitude: -76.97141, capturedAt: new Date().toISOString() });
+      expect(loc.status).toBeLessThan(300);
     }
   }
 
@@ -210,11 +217,11 @@ describe('delivery-service PostgreSQL integration & concurrency (ADR aceptación
       compensationCents: 300,
     };
     const eventId = '0b6c2a1e-1111-4a2b-8c3d-9e8f7a6b5c4d';
-    const first = await repo.createFromOrderEvent(eventId, req, 30);
+    const first = await repo.createFromOrderEvent(eventId, req, DEFAULT_SEARCH_POLICY);
     expect(first.created).toBe(true);
-    expect((await repo.createFromOrderEvent(eventId, req, 30)).created).toBe(false);
+    expect((await repo.createFromOrderEvent(eventId, req, DEFAULT_SEARCH_POLICY)).created).toBe(false);
     // Otro evento para el mismo pedido no duplica la entrega
-    const other = await repo.createFromOrderEvent('0b6c2a1e-2222-4a2b-8c3d-9e8f7a6b5c4d', req, 30);
+    const other = await repo.createFromOrderEvent('0b6c2a1e-2222-4a2b-8c3d-9e8f7a6b5c4d', req, DEFAULT_SEARCH_POLICY);
     expect(other).toMatchObject({ created: false, deliveryId: first.deliveryId });
     expect(await db('deliveries').where({ order_id: 'ord-it-001' })).toHaveLength(1);
     const offer = await db('delivery_offers').where({ order_id: 'ord-it-001' }).first();
@@ -256,6 +263,7 @@ describe('delivery-service PostgreSQL integration & concurrency (ADR aceptación
       await makeOffer('offer-vencida', { expiresInMs: -1_000 }); // PENDING pero vencida
       await makeOffer('offer-expirada', { status: 'EXPIRED', expiresInMs: -60_000 });
       await makeOffer('offer-invalidada', { status: 'INVALIDATED', expiresInMs: 60_000 });
+      await makeBothAvailable(); // RF4.3: la bandeja vigente es solo para repartidores elegibles
 
       const res = await list(token1);
       expect(res.status).toBe(200);
@@ -313,8 +321,13 @@ describe('delivery-service PostgreSQL integration & concurrency (ADR aceptación
       expect(late.body.code).toBe('OFFER_EXPIRED');
 
       const repo = new KnexOfferRepository(db);
-      expect(await repo.expireOverdue(new Date())).toEqual(['offer-por-vencer']);
-      expect(await repo.expireOverdue(new Date())).toEqual([]); // idempotente
+      const sweep = await repo.expireOverdue(new Date());
+      expect(sweep.expired).toEqual(['offer-por-vencer']);
+      // RF4.3: era la última oferta vigente de la entrega -> se abre la ronda 2 (una sola vez).
+      expect(sweep.roundsOpened.map((r) => [r.deliveryId, r.roundNumber])).toEqual([
+        ['delivery-offer-por-vencer', 2],
+      ]);
+      expect(await repo.expireOverdue(new Date())).toEqual({ expired: [], roundsOpened: [], exhausted: [] }); // idempotente
       expect((await db('delivery_offers').where({ id: 'offer-por-vencer' }).first()).status).toBe(
         'EXPIRED',
       );

@@ -5,7 +5,7 @@
 // confirmación con OTP validado por REST en order-service -> delivery.delivered -> COMPLETADO.
 // Uso: node scripts/demo/e2e-phase3.mjs   (requiere docker compose up)
 import crypto from 'node:crypto';
-import { check, finish, http, login, psql, psqlRows, section, sleep } from './lib.mjs';
+import { check, finish, http, login, psql, psqlRows, section, setCourierLocation, sleep } from './lib.mjs';
 
 const PASS = 'Demo1234!';
 const WEBHOOK_SECRET = process.env.PAYMENT_WEBHOOK_SECRET ?? 'dev-payment-webhook-secret-change-me';
@@ -107,6 +107,7 @@ psql('delivery_svc', `BEGIN;
   COMMIT;`);
 for (const c of [c1, c2]) {
   await http('PATCH', '/couriers/me/availability', { token: c.accessToken, body: { availability: 'DISPONIBLE', locationConsent: true } });
+  await setCourierLocation(c.accessToken); // RF4.3: elegible con ubicación vigente
 }
 const offer = await waitFor('oferta creada por el consumidor', async () => {
   const r = await http('GET', '/delivery-offers?status=PENDING', { token: c1.accessToken });

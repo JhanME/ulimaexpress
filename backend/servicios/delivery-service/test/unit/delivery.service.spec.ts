@@ -117,7 +117,7 @@ describe('delivery-service HTTP & domain rules', () => {
       if (offer) offer.status = 'REJECTED';
     },
     async expireOverdue() {
-      return [];
+      return { expired: [], roundsOpened: [], exhausted: [] };
     },
   };
 
@@ -241,6 +241,8 @@ describe('delivery-service HTTP & domain rules', () => {
       currency: 'PEN',
       status: 'PENDING',
       expiresAt: new Date(Date.now() + 300000),
+      roundNumber: 1,
+      radiusMeters: null,
     });
     eventsMap.set('delivery-001', []);
   });

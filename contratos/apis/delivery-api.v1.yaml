@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: UL Express - delivery-service API
-  version: 1.3.0
+  version: 1.4.0
   description: >-
     Contrato oficial v1 para Reparto y Seguimiento (RF4.1-RF4.11), reconciliado con
     ulexpress-delivery.openapi.json. /api/v1 es canónico; /api es alias temporal.
@@ -49,6 +49,10 @@ paths:
         delivery-service marca EXPIRED las PENDING vencidas cada OFFER_EXPIRY_SWEEP_SECONDS (30 s).
         El listado es solo una vista: la exclusividad y la vigencia se validan otra vez en
         POST /delivery-offers/{offerId}/accept bajo bloqueo de fila (ADR).
+        Desde 1.4.0 (RF4.3) la bandeja vigente solo incluye las ofertas para las que el repartidor
+        es elegible: DISPONIBLE, con consentimiento de ubicación, sin entrega activa y con una
+        ubicación (PUT /couriers/me/location) de menos de COURIER_LOCATION_MAX_AGE_SECONDS (900 s)
+        dentro del radio de la ronda. Si no es elegible, la bandeja está vacía.
       parameters:
         - name: status
           in: query
@@ -106,7 +110,9 @@ paths:
           description: >-
             OFFER_ALREADY_ASSIGNED (otro repartidor ganó), OFFER_EXPIRED (vencida o EXPIRED),
             OFFER_NOT_AVAILABLE (INVALIDATED), OFFER_REJECTED_BY_COURIER (la rechazó antes),
-            COURIER_HAS_ACTIVE_DELIVERY, COURIER_NOT_AVAILABLE, COURIER_NOT_ELIGIBLE
+            COURIER_HAS_ACTIVE_DELIVERY, COURIER_NOT_AVAILABLE, COURIER_NOT_ELIGIBLE (perfil no
+            habilitado o, desde 1.4.0, sin consentimiento o sin ubicación vigente dentro del radio;
+            details.reason = NOT_ENABLED | NO_LOCATION_CONSENT | NO_CURRENT_LOCATION | OUT_OF_RADIUS)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ApiError' }
@@ -237,6 +243,13 @@ components:
             currency: { type: string, enum: [PEN] }
         status: { type: string, enum: [PENDING, ACCEPTED, REJECTED, EXPIRED, INVALIDATED] }
         expiresAt: { type: string, format: date-time }
+        roundNumber:
+          type: integer
+          minimum: 1
+          example: 2
+          description: >-
+            Añadido en 1.4.0 (opcional). Ronda de búsqueda: cada ronda es una oferta nueva (offerId y
+            expiresAt nuevos) para el mismo orderId y deliveryId, con radio ampliado.
     ApiError:
       type: object
       required: [code, message, traceId]

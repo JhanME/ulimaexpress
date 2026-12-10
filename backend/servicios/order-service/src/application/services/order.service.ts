@@ -511,6 +511,21 @@ export class OrderService {
     });
   }
 
+  handleDeliveryNoCourier(
+    eventId: string,
+    data: { orderId?: unknown; deliveryId?: unknown; rounds?: unknown },
+  ) {
+    if (typeof data.orderId !== 'string' || typeof data.deliveryId !== 'string') {
+      return Promise.resolve(false);
+    }
+    return this.orders.recordNoCourierFound({
+      eventId,
+      orderId: data.orderId,
+      deliveryId: data.deliveryId,
+      rounds: typeof data.rounds === 'number' ? data.rounds : 0,
+    });
+  }
+
   // ---------- Cancelación (RF3.9) ----------
 
   async cancel(principal: AuthenticatedPrincipal, orderId: string, reason: string) {

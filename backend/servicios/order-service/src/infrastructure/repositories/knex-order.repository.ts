@@ -566,6 +566,32 @@ export class KnexOrderRepository implements OrderRepository {
     });
   }
 
+  async recordNoCourierFound(p: {
+    eventId: string;
+    orderId: string;
+    deliveryId: string;
+    rounds: number;
+  }): Promise<boolean> {
+    return this.db.transaction(async (trx) => {
+      const inserted = await trx('inbox_events')
+        .insert({ event_id: p.eventId, event_type: 'delivery.sin_repartidor' })
+        .onConflict('event_id')
+        .ignore()
+        .returning('event_id');
+      if (inserted.length === 0) return false;
+      const row = await trx('orders').where({ id: p.orderId }).forUpdate().first();
+      if (!row || row.status !== 'LISTO_PARA_REPARTO') return false;
+      await trx('audit_logs').insert({
+        actor_id: 'svc:delivery-service',
+        entity_type: 'ORDER',
+        entity_id: p.orderId,
+        action: 'ORDER_DELIVERY_NO_COURIER',
+        metadata: JSON.stringify({ deliveryId: p.deliveryId, rounds: p.rounds }),
+      });
+      return true;
+    });
+  }
+
   async cancel(params: {
     orderId: string;
     actorId: string;

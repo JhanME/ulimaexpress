@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ulexpress.ulima.edu.pe/schemas/events/delivery-sin-repartidor.v1.json",
+  "title": "delivery.sin_repartidor v1",
+  "description": "RF4.10: se agotaron las rondas de búsqueda sin aceptación; la entrega queda SIN_REPARTIDOR. Pedidos decide si esperar, pasar a PICK-UP o cancelar.",
+  "type": "object",
+  "required": ["eventId", "eventType", "eventVersion", "occurredAt", "correlationId", "producer", "data"],
+  "properties": {
+    "eventId": { "type": "string", "format": "uuid" },
+    "eventType": { "const": "delivery.sin_repartidor" },
+    "eventVersion": { "const": 1 },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "correlationId": { "type": "string" },
+    "producer": { "const": "delivery-service" },
+    "data": {
+      "type": "object",
+      "required": ["deliveryId", "orderId", "rounds", "lastRadiusMeters", "occurredAt"],
+      "properties": {
+        "deliveryId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "rounds": { "type": "integer", "minimum": 1 },
+        "lastRadiusMeters": { "type": ["integer", "null"] },
+        "occurredAt": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
+    }
+  }
+}
