@@ -280,6 +280,7 @@ describe('user-service PostgreSQL integration', () => {
       }
       expect((await register('  Alumna.Nueva@ALOE.ulima.edu.pe ')).status).toBe(201);
       expect((await register('docente.nuevo@ulima.edu.pe')).status).toBe(201);
+      expect((await register('alumno.upch@upch.pe')).status).toBe(201);
       // Normalizado en minúsculas y sin privilegios por dominio.
       const row = await db('users').where({ email: 'alumna.nueva@aloe.ulima.edu.pe' }).first();
       expect(row.status).toBe('PENDIENTE_VERIFICACION');

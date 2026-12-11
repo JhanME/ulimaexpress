@@ -58,7 +58,7 @@ export interface AuditLogInput {
   metadata?: Record<string, unknown>;
 }
 
-const INSTITUTIONAL_DOMAINS = new Set(['ulima.edu.pe', 'aloe.ulima.edu.pe']);
+const INSTITUTIONAL_DOMAINS = new Set(['ulima.edu.pe', 'aloe.ulima.edu.pe', 'upch.pe']);
 
 /** trim + lowercase: forma canónica con la que se guarda y se compara un correo. */
 export function normalizeEmail(email: string): string {
@@ -67,7 +67,7 @@ export function normalizeEmail(email: string): string {
 
 /**
  * true solo si el correo tiene exactamente una "@", una parte local no vacía y un dominio que es
- * EXACTAMENTE ulima.edu.pe o aloe.ulima.edu.pe. Rechaza, entre otros:
+ * EXACTAMENTE ulima.edu.pe, aloe.ulima.edu.pe o upch.pe. Rechaza, entre otros:
  * usuario@ulima.edu.pe.evil.com, usuario@gmail.com@aloe.ulima.edu.pe, usuario@sub.ulima.edu.pe.
  * El dominio no concede privilegios: solo habilita el registro como comprador.
  */

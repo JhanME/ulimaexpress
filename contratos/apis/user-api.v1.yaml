@@ -21,7 +21,7 @@ paths:
     post:
       summary: Registrar estudiante con correo institucional y enviar el código de verificación
       description: >-
-        Solo correos cuyo dominio sea exactamente ulima.edu.pe o aloe.ulima.edu.pe (se normaliza con
+        Solo correos cuyo dominio sea exactamente ulima.edu.pe, aloe.ulima.edu.pe o upch.pe (se normaliza con
         trim + minúsculas; la unicidad no distingue mayúsculas). La cuenta nace PENDIENTE_VERIFICACION
         con el rol STUDENT únicamente: el dominio no concede COURIER, CAFETERIA_STAFF ni ADMIN.
         El código nunca se devuelve en la respuesta. Si el correo no puede enviarse responde 503 y la

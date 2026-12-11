@@ -80,7 +80,7 @@ const invalidInstitutionalEmail = () =>
   new AppError(
     400,
     'INVALID_INSTITUTIONAL_EMAIL',
-    'Debes usar un correo institucional (@ulima.edu.pe o @aloe.ulima.edu.pe).',
+    'Debes usar un correo institucional (@ulima.edu.pe, @aloe.ulima.edu.pe o @upch.pe).',
   );
 const invalidCode = () => new AppError(400, 'INVALID_CODE', 'El código es incorrecto.');
 const codeExpired = () =>

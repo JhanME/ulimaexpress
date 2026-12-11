@@ -24,7 +24,12 @@ import { JwtTokenProvider } from '../../src/infrastructure/security/jwt-token-pr
 import { ScryptPasswordHasher } from '../../src/infrastructure/security/scrypt-password-hasher';
 
 describe('isInstitutionalEmail (dominio exacto)', () => {
-  it.each(['ana@aloe.ulima.edu.pe', 'docente@ulima.edu.pe', '  ANA@ALOE.ULIMA.EDU.PE  '])(
+  it.each([
+    'ana@aloe.ulima.edu.pe',
+    'docente@ulima.edu.pe',
+    'alumno@upch.pe',
+    '  ANA@ALOE.ULIMA.EDU.PE  ',
+  ])(
     'acepta %s',
     (email) => {
       expect(isInstitutionalEmail(email)).toBe(true);
